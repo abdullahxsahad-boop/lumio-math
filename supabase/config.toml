@@ -1,0 +1,5 @@
+[functions.backup-admin]
+verify_jwt = false
+
+[functions.backup-worker]
+verify_jwt = false

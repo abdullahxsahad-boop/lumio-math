@@ -1,0 +1,889 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  GraduationCap,
+  KeyRound,
+  Loader2,
+  Search,
+  ShieldCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  filterClassroomStudents,
+  searchGradesAndClassrooms,
+} from '../services/gradeClassroomService';
+import { AppDatabase, GradeCategory, GradeLevel, StudentRecord, UserRole } from '../types';
+import { verifyPin } from '../utils/pinHash';
+
+interface RoleLoginViewProps {
+  db: AppDatabase;
+  modeLabel: string;
+  currentAcademicYearId: string;
+  onLoginProfile: (profileId: string) => void;
+  onRegisterStudent: (params: {
+    classroomId: string;
+    firstName: string;
+    lastName: string;
+    nickname?: string;
+    studentCode: string;
+    pin: string;
+  }) => StudentRecord;
+}
+
+const CATEGORY_LABELS: Record<GradeCategory, string> = {
+  kindergarten: 'อนุบาล',
+  primary: 'ประถมศึกษา',
+  secondary: 'มัธยมศึกษา',
+};
+
+const MAX_PIN_ATTEMPTS = 5;
+const LOCKOUT_MS = 30_000;
+
+export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
+  db,
+  modeLabel,
+  currentAcademicYearId,
+  onLoginProfile,
+  onRegisterStudent,
+}) => {
+  const [selectedRole, setSelectedRole] = useState<UserRole>('student');
+  const [studentMode, setStudentMode] = useState<'existing' | 'new'>('existing');
+
+  // Grade & Classroom Autocomplete state
+  const [classroomQuery, setClassroomQuery] = useState('');
+  const [isClassroomOpen, setIsClassroomOpen] = useState(false);
+  const [selectedGradeId, setSelectedGradeId] = useState<string>('');
+  const [selectedClassroomId, setSelectedClassroomId] = useState<string>('');
+  const classroomBoxRef = useRef<HTMLDivElement>(null);
+
+  // Student Search Combobox state
+  const [selectedStudentId, setSelectedStudentId] = useState<string>('');
+  const [studentQuery, setStudentQuery] = useState<string>('');
+  const [debouncedQuery, setDebouncedQuery] = useState<string>('');
+  const [isSearchingStudents, setIsSearchingStudents] = useState<boolean>(false);
+  const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
+  const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
+  const comboboxRef = useRef<HTMLDivElement>(null);
+
+  // PIN Security state (starts empty, never pre-filled)
+  const [pinInput, setPinInput] = useState('');
+  const [showPin, setShowPin] = useState(false);
+  const [failedAttemptsByStudent, setFailedAttemptsByStudent] = useState<Record<string, number>>(
+    {}
+  );
+  const [lockoutUntilByStudent, setLockoutUntilByStudent] = useState<Record<string, number>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // New Student Registration state
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [nickname, setNickname] = useState('');
+  const [newCode, setNewCode] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [error, setError] = useState('');
+
+  const activeClassrooms = db.classrooms.filter(
+    (c) => c.isActive && c.academicYearId === currentAcademicYearId
+  );
+  const matchedClassroom = activeClassrooms.find((c) => c.id === selectedClassroomId);
+
+  const { matchedGrades, matchedClassrooms } = searchGradesAndClassrooms({
+    grades: db.grades,
+    classrooms: db.classrooms,
+    academicYearId: currentAcademicYearId,
+    query: classroomQuery,
+  });
+
+  const classroomsInSelectedGrade = selectedGradeId
+    ? activeClassrooms
+        .filter((c) => c.gradeId === selectedGradeId)
+        .sort((a, b) => a.roomNumber - b.roomNumber)
+    : [];
+
+  const enrolledIdsInClassroom = matchedClassroom
+    ? new Set(
+        db.studentEnrollments
+          .filter(
+            (e) =>
+              e.academicYearId === currentAcademicYearId &&
+              e.classroomId === matchedClassroom.id &&
+              e.status === 'active'
+          )
+          .map((e) => e.studentId)
+      )
+    : new Set<string>();
+
+  const classroomStudents = matchedClassroom
+    ? db.students.filter((s) => s.status === 'active' && enrolledIdsInClassroom.has(s.id))
+    : [];
+
+  const selectedStudent = classroomStudents.find((s) => s.id === selectedStudentId) ?? null;
+
+  const filteredSuggestions = filterClassroomStudents({
+    students: db.students,
+    enrollments: db.studentEnrollments,
+    academicYearId: currentAcademicYearId,
+    classroom: matchedClassroom,
+    query: debouncedQuery,
+  }).slice(0, 8);
+
+  // Reset when school current academic year changes
+  const prevYearRef = useRef<string>(currentAcademicYearId);
+  useEffect(() => {
+    if (prevYearRef.current === currentAcademicYearId) return;
+    prevYearRef.current = currentAcademicYearId;
+    setClassroomQuery('');
+    setSelectedGradeId('');
+    setSelectedClassroomId('');
+    setSelectedStudentId('');
+    setStudentQuery('');
+    setDebouncedQuery('');
+    setPinInput('');
+    setIsClassroomOpen(false);
+    setIsDropdownOpen(false);
+  }, [currentAcademicYearId]);
+
+  useEffect(() => {
+    const trimmed = studentQuery.trim();
+    if (
+      !trimmed ||
+      (selectedStudent &&
+        studentQuery ===
+          `[${selectedStudent.studentCode}] ${selectedStudent.firstName} ${selectedStudent.lastName}`)
+    ) {
+      setDebouncedQuery(trimmed);
+      setIsSearchingStudents(false);
+      return;
+    }
+    setIsSearchingStudents(true);
+    const timer = setTimeout(() => {
+      setDebouncedQuery(trimmed);
+      setIsSearchingStudents(false);
+      setHighlightedIndex(0);
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [studentQuery, selectedStudent]);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (classroomBoxRef.current && !classroomBoxRef.current.contains(e.target as Node)) {
+        setIsClassroomOpen(false);
+      }
+      if (comboboxRef.current && !comboboxRef.current.contains(e.target as Node)) {
+        setIsDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Countdown tick when locked out
+  const activeLockoutUntil = selectedStudentId ? lockoutUntilByStudent[selectedStudentId] ?? 0 : 0;
+  const remainingLockSec = Math.max(0, Math.ceil((activeLockoutUntil - nowMs) / 1000));
+
+  useEffect(() => {
+    if (remainingLockSec <= 0) return;
+    const interval = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [remainingLockSec]);
+
+  const formatStudentLabel = (stu: StudentRecord) =>
+    `[${stu.studentCode}] ${stu.firstName} ${stu.lastName}`;
+
+  const handleSelectGrade = (grade: GradeLevel) => {
+    setSelectedGradeId(grade.id);
+    setSelectedClassroomId('');
+    setClassroomQuery(grade.name);
+    setIsClassroomOpen(false);
+    handleClearStudent();
+    setError('');
+  };
+
+  const handleSelectClassroom = (room: (typeof activeClassrooms)[number]) => {
+    setSelectedGradeId(room.gradeId);
+    setSelectedClassroomId(room.id);
+    setClassroomQuery(`${room.roomName} (${room.joinCode})`);
+    setIsClassroomOpen(false);
+    handleClearStudent();
+    setError('');
+  };
+
+  const handleClearClassroom = () => {
+    setSelectedGradeId('');
+    setSelectedClassroomId('');
+    setClassroomQuery('');
+    handleClearStudent();
+  };
+
+  const handleSelectStudent = (stu: StudentRecord) => {
+    setSelectedStudentId(stu.id);
+    setStudentQuery(formatStudentLabel(stu));
+    setIsDropdownOpen(false);
+    setHighlightedIndex(-1);
+    setError('');
+  };
+
+  const handleClearStudent = () => {
+    setSelectedStudentId('');
+    setStudentQuery('');
+    setDebouncedQuery('');
+    setIsDropdownOpen(false);
+    setHighlightedIndex(-1);
+  };
+
+  const handleStudentSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+
+    if (!matchedClassroom) {
+      setError('กรุณาค้นหาและเลือกห้องเรียนของคุณก่อนเข้าสู่ระบบ');
+      return;
+    }
+
+    if (studentMode === 'existing') {
+      if (classroomStudents.length === 0) {
+        setError('ยังไม่มีรายชื่อนักเรียนในห้องนี้ กรุณาเลือก "ลงทะเบียนนักเรียนใหม่"');
+        return;
+      }
+      const target = classroomStudents.find((s) => s.id === selectedStudentId);
+      if (!target) {
+        setError('กรุณาค้นหาและเลือกรายชื่อนักเรียนจากรายการแนะนำก่อนเข้าสู่ระบบ');
+        return;
+      }
+
+      const lockUntil = lockoutUntilByStudent[target.id] ?? 0;
+      const currentNow = Date.now();
+      if (lockUntil > currentNow) {
+        const secs = Math.ceil((lockUntil - currentNow) / 1000);
+        setError(`กรอก PIN ผิดเกินกำหนด กรุณารอ ${secs} วินาทีแล้วลองใหม่อีกครั้ง`);
+        return;
+      }
+
+      if (!pinInput.trim()) {
+        setError('กรุณากรอกรหัส PIN');
+        return;
+      }
+
+      if (!verifyPin(pinInput, target.pinHash)) {
+        const nextFails = (failedAttemptsByStudent[target.id] ?? 0) + 1;
+        setFailedAttemptsByStudent((prev) => ({ ...prev, [target.id]: nextFails }));
+        if (nextFails >= MAX_PIN_ATTEMPTS) {
+          const until = currentNow + LOCKOUT_MS;
+          setLockoutUntilByStudent((prev) => ({ ...prev, [target.id]: until }));
+          setFailedAttemptsByStudent((prev) => ({ ...prev, [target.id]: 0 }));
+          setNowMs(currentNow);
+          setError('กรอก PIN ผิดเกิน 5 ครั้ง กรุณารอ 30 วินาทีแล้วลองใหม่');
+        } else {
+          setError(`รหัส PIN ไม่ถูกต้อง (เหลือโอกาสอีก ${MAX_PIN_ATTEMPTS - nextFails} ครั้ง)`);
+        }
+        return;
+      }
+
+      setFailedAttemptsByStudent((prev) => ({ ...prev, [target.id]: 0 }));
+      onLoginProfile(target.profileId);
+      return;
+    }
+
+    if (!firstName.trim() || !lastName.trim() || !newCode.trim() || newPin.trim().length < 4) {
+      setError('กรุณากรอกชื่อ นามสกุล รหัสนักเรียน และตั้ง PIN อย่างน้อย 4 หลัก');
+      return;
+    }
+
+    onRegisterStudent({
+      classroomId: matchedClassroom.id,
+      firstName,
+      lastName,
+      nickname,
+      studentCode: newCode,
+      pin: newPin,
+    });
+  };
+
+  const admins = db.users.filter((u) => u.role === 'admin');
+  const currentSchoolYear = db.academicYears.find((y) => y.id === currentAcademicYearId);
+
+  return (
+    <div className="min-h-screen bg-paper-grid flex items-center justify-center p-4 sm:p-6">
+      <div className="lumio-enter w-full max-w-5xl bg-white rounded-[28px] border border-slate-200/80 shadow-[0_24px_70px_rgba(15,23,42,0.12)] overflow-hidden grid md:grid-cols-12">
+        {/* Left Brand Column */}
+        <div className="md:col-span-5 bg-[linear-gradient(145deg,#0f172a_0%,#172554_58%,#1e3a8a_100%)] text-white p-6 sm:p-9 flex flex-col justify-between relative overflow-hidden">
+          <div className="space-y-5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-lg">
+                  ∑+
+                </div>
+                <span className="text-xl font-bold tracking-tight">LUMIO</span>
+              </div>
+              <span className="text-[11px] px-2.5 py-1 rounded-full bg-white/10 text-slate-200 font-medium">
+                {modeLabel}
+              </span>
+            </div>
+
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-blue-300 mb-1.5">
+                {db.school.name} • ปีการศึกษา {currentSchoolYear?.yearLabel ?? '-'}
+              </p>
+              <h1 className="text-2xl font-bold leading-snug">
+                พื้นที่เรียนรู้คณิตศาสตร์สำหรับโรงเรียน
+              </h1>
+              <p className="text-sm text-slate-300 mt-2.5 leading-relaxed">
+                ออกแบบมาเพื่อใช้งานจริงในห้องเรียน แยกสิทธิ์บทเรียนตามระดับชั้นและห้องเรียนอย่างชัดเจน
+              </p>
+            </div>
+          </div>
+
+          <div className="hidden md:block space-y-2.5 pt-8 border-t border-slate-800 text-xs text-slate-300">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>ค้นหาห้องเรียนและรายชื่อนักเรียนได้ทันที</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>รองรับอนุบาล ประถมศึกษา และมัธยมศึกษา</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>ติดตั้งเป็นแอป (PWA) ได้ทั้งมือถือและคอมพิวเตอร์</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Form Column */}
+        <div className="md:col-span-7 p-5 sm:p-8">
+          <div className="mb-5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+              เลือกบทบาทผู้ใช้งาน
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { id: 'student' as const, label: 'นักเรียน', icon: <GraduationCap className="w-4 h-4" /> },
+                { id: 'teacher' as const, label: 'คุณครู', icon: <BookOpen className="w-4 h-4" /> },
+                { id: 'admin' as const, label: 'ผู้ดูแลระบบ', icon: <ShieldCheck className="w-4 h-4" /> },
+              ].map((role) => (
+                <button
+                  key={role.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedRole(role.id);
+                    setError('');
+                  }}
+                  className={`flex items-center justify-center gap-1.5 sm:gap-2 py-2.5 px-2 sm:px-3 rounded-xl border text-xs font-semibold transition ${
+                    selectedRole === role.id
+                      ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {role.icon}
+                  {role.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {selectedRole === 'student' && (
+            <form onSubmit={handleStudentSubmit} className="space-y-4">
+              {/* Step 1: Grade & Classroom Autocomplete */}
+              <div ref={classroomBoxRef} className="relative space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="classroom-search-combobox"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    1. ค้นหาระดับชั้นหรือห้องเรียน
+                  </label>
+                  {matchedClassroom && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
+                      <Check className="w-3 h-3" /> {matchedClassroom.roomName}
+                    </span>
+                  )}
+                </div>
+
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none" />
+                  <input
+                    id="classroom-search-combobox"
+                    type="text"
+                    autoComplete="off"
+                    value={classroomQuery}
+                    onFocus={() => setIsClassroomOpen(true)}
+                    onChange={(e) => {
+                      setClassroomQuery(e.target.value);
+                      setSelectedClassroomId('');
+                      setSelectedGradeId('');
+                      handleClearStudent();
+                      setIsClassroomOpen(true);
+                      setError('');
+                    }}
+                    placeholder="พิมพ์เช่น ป.5, ประถมศึกษาปีที่ 5, อ.1, ม.1 หรือ ป.5/1"
+                    className={`w-full pl-10 pr-9 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                      matchedClassroom
+                        ? 'border-blue-400 bg-blue-50/30 font-medium text-slate-900'
+                        : 'border-slate-300 bg-white text-slate-900'
+                    }`}
+                  />
+                  {classroomQuery && (
+                    <button
+                      type="button"
+                      onClick={handleClearClassroom}
+                      aria-label="ล้างการเลือกห้องเรียน"
+                      className="absolute right-2.5 top-2.5 p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+
+                {isClassroomOpen && !matchedClassroom && (
+                  <div className="absolute z-30 mt-1 w-full rounded-2xl border border-slate-200 bg-white shadow-lg max-h-64 overflow-y-auto py-1.5">
+                    {matchedGrades.length === 0 && matchedClassrooms.length === 0 ? (
+                      <div className="px-4 py-3 text-xs text-rose-600 font-medium">
+                        ไม่พบระดับชั้นหรือห้องเรียนที่ตรงกับคำค้นหา
+                      </div>
+                    ) : (
+                      <>
+                        {matchedGrades.length > 0 && (
+                          <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            ระดับชั้น
+                          </div>
+                        )}
+                        {matchedGrades.map((g) => {
+                          const roomCount = activeClassrooms.filter((c) => c.gradeId === g.id).length;
+                          return (
+                            <button
+                              key={g.id}
+                              type="button"
+                              onClick={() => handleSelectGrade(g)}
+                              className="w-full text-left px-3.5 py-2 text-sm hover:bg-slate-50 flex items-center justify-between"
+                            >
+                              <span className="font-semibold text-slate-900">
+                                {g.name}{' '}
+                                <span className="text-xs font-normal text-slate-500">
+                                  ({CATEGORY_LABELS[g.category]})
+                                </span>
+                              </span>
+                              <span className="text-xs text-slate-500">{roomCount} ห้อง</span>
+                            </button>
+                          );
+                        })}
+
+                        {matchedClassrooms.length > 0 && (
+                          <div className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-t border-slate-100 mt-1">
+                            ห้องเรียน
+                          </div>
+                        )}
+                        {matchedClassrooms.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => handleSelectClassroom(c)}
+                            className="w-full text-left px-3.5 py-2 text-sm hover:bg-blue-50 flex items-center justify-between"
+                          >
+                            <span className="font-semibold text-slate-900">{c.roomName}</span>
+                            <span className="font-mono text-xs text-blue-700">{c.joinCode}</span>
+                          </button>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* When Grade is selected, show Classrooms under that Grade */}
+                {selectedGradeId && !matchedClassroom && (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div className="text-xs font-semibold text-slate-700">
+                      เลือกห้องเรียนในระดับชั้น{' '}
+                      {db.grades.find((g) => g.id === selectedGradeId)?.name}:
+                    </div>
+                    {classroomsInSelectedGrade.length === 0 ? (
+                      <div className="text-xs text-slate-500">
+                        ยังไม่มีห้องเรียนที่เปิดใช้งานในระดับชั้นนี้
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {classroomsInSelectedGrade.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => handleSelectClassroom(c)}
+                            className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:border-blue-600 hover:bg-blue-50 text-xs font-bold text-slate-800 transition"
+                          >
+                            {c.roomName}{' '}
+                            <span className="font-mono font-normal text-slate-500">
+                              ({c.joinCode})
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex rounded-xl bg-slate-100 p-1 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setStudentMode('existing')}
+                  className={`flex-1 py-2 rounded-lg transition ${
+                    studentMode === 'existing'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  มีชื่อในห้องแล้ว
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStudentMode('new')}
+                  className={`flex-1 py-2 rounded-lg transition ${
+                    studentMode === 'new' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  ลงทะเบียนนักเรียนใหม่
+                </button>
+              </div>
+
+              {studentMode === 'existing' ? (
+                <div className="space-y-3">
+                  {/* Step 2: Student Search Combobox */}
+                  <div ref={comboboxRef} className="relative">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label
+                        htmlFor="student-search-combobox"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        2. รายชื่อนักเรียนในห้อง {matchedClassroom?.roomName ?? '-'}
+                      </label>
+                      {selectedStudent && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                          <Check className="w-3 h-3" /> เลือกแล้ว
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none" />
+                      <input
+                        id="student-search-combobox"
+                        type="text"
+                        role="combobox"
+                        disabled={!matchedClassroom}
+                        aria-expanded={isDropdownOpen}
+                        aria-controls="student-search-listbox"
+                        aria-autocomplete="list"
+                        autoComplete="off"
+                        value={studentQuery}
+                        onFocus={() => setIsDropdownOpen(true)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setStudentQuery(val);
+                          if (selectedStudent && val !== formatStudentLabel(selectedStudent)) {
+                            setSelectedStudentId('');
+                          }
+                          setIsDropdownOpen(true);
+                          setError('');
+                        }}
+                        onKeyDown={(e) => {
+                          if (!isDropdownOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                            setIsDropdownOpen(true);
+                            return;
+                          }
+                          if (e.key === 'ArrowDown') {
+                            e.preventDefault();
+                            setHighlightedIndex((prev) =>
+                              filteredSuggestions.length > 0
+                                ? (prev + 1) % filteredSuggestions.length
+                                : -1
+                            );
+                          } else if (e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            setHighlightedIndex((prev) =>
+                              filteredSuggestions.length > 0
+                                ? (prev - 1 + filteredSuggestions.length) %
+                                  filteredSuggestions.length
+                                : -1
+                            );
+                          } else if (e.key === 'Enter' && isDropdownOpen && highlightedIndex >= 0) {
+                            const item = filteredSuggestions[highlightedIndex];
+                            if (item) {
+                              e.preventDefault();
+                              handleSelectStudent(item);
+                            }
+                          } else if (e.key === 'Escape') {
+                            setIsDropdownOpen(false);
+                          }
+                        }}
+                        placeholder={
+                          matchedClassroom
+                            ? 'พิมพ์รหัสนักเรียน (เช่น 67001) หรือชื่อ-นามสกุล'
+                            : 'เลือกห้องเรียนด้านบนก่อนค้นหารายชื่อ'
+                        }
+                        className={`w-full pl-10 pr-9 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-400 ${
+                          selectedStudent
+                            ? 'border-emerald-400 bg-emerald-50/30 font-medium text-slate-900'
+                            : 'border-slate-300 bg-white text-slate-900'
+                        }`}
+                      />
+                      {studentQuery && (
+                        <button
+                          type="button"
+                          onClick={handleClearStudent}
+                          aria-label="ล้างการค้นหา"
+                          className="absolute right-2.5 top-2.5 p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    {isDropdownOpen && !selectedStudent && matchedClassroom && (
+                      <div
+                        id="student-search-listbox"
+                        role="listbox"
+                        className="absolute z-30 mt-1.5 w-full rounded-2xl border border-slate-200 bg-white shadow-lg max-h-60 overflow-y-auto py-1.5"
+                      >
+                        {!studentQuery.trim() ? (
+                          <div className="px-4 py-3 text-xs text-slate-500">
+                            พิมพ์รหัสนักเรียน (เช่น 67001) หรือชื่อ-นามสกุลเพื่อค้นหา
+                          </div>
+                        ) : isSearchingStudents ? (
+                          <div className="px-4 py-3 text-xs text-slate-500 flex items-center gap-2">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                            กำลังค้นหารายชื่อนักเรียน...
+                          </div>
+                        ) : filteredSuggestions.length === 0 ? (
+                          <div className="px-4 py-3 text-xs text-rose-600 font-medium">
+                            ไม่พบรายชื่อนักเรียน
+                          </div>
+                        ) : (
+                          filteredSuggestions.map((stu, idx) => {
+                            const isActive = idx === highlightedIndex;
+                            return (
+                              <button
+                                key={stu.id}
+                                type="button"
+                                role="option"
+                                aria-selected={isActive}
+                                onMouseEnter={() => setHighlightedIndex(idx)}
+                                onClick={() => handleSelectStudent(stu)}
+                                className={`w-full text-left px-3.5 py-2.5 text-sm flex items-center justify-between gap-2 transition ${
+                                  isActive
+                                    ? 'bg-blue-50 text-blue-950'
+                                    : 'text-slate-800 hover:bg-slate-50'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 shrink-0">
+                                    {stu.studentCode}
+                                  </span>
+                                  <span className="font-medium truncate">
+                                    {stu.firstName} {stu.lastName}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Step 3: PIN Input (Empty by default, Show/Hide toggle, Rate-limited) */}
+                  <div>
+                    <label
+                      htmlFor="student-pin-input"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      3. รหัส PIN ประจำตัวนักเรียน
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                      <input
+                        id="student-pin-input"
+                        type={showPin ? 'text' : 'password'}
+                        inputMode="numeric"
+                        maxLength={6}
+                        autoComplete="off"
+                        value={pinInput}
+                        onChange={(e) => {
+                          setPinInput(e.target.value);
+                          setError('');
+                        }}
+                        placeholder="กรอกรหัส PIN 4–6 หลัก"
+                        className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPin((v) => !v)}
+                        aria-label={showPin ? 'ซ่อนรหัส PIN' : 'แสดงรหัส PIN'}
+                        className="absolute right-2.5 top-2 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                      >
+                        {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">ชื่อ</label>
+                      <input
+                        type="text"
+                        value={firstName}
+                        onChange={(e) => setFirstName(e.target.value)}
+                        placeholder="ต้นกล้า"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        นามสกุล
+                      </label>
+                      <input
+                        type="text"
+                        value={lastName}
+                        onChange={(e) => setLastName(e.target.value)}
+                        placeholder="มานะ"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        ชื่อเล่น
+                      </label>
+                      <input
+                        type="text"
+                        value={nickname}
+                        onChange={(e) => setNickname(e.target.value)}
+                        placeholder="กล้า"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        รหัสนักเรียน
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={newCode}
+                        onChange={(e) => setNewCode(e.target.value)}
+                        placeholder="67009"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        ตั้ง PIN
+                      </label>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={newPin}
+                        onChange={(e) => setNewPin(e.target.value)}
+                        placeholder="4 หลัก+"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {error && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+                  {error}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={remainingLockSec > 0}
+                className="w-full py-3 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition"
+              >
+                {remainingLockSec > 0 ? (
+                  `กรุณารอ ${remainingLockSec} วินาที`
+                ) : (
+                  <>
+                    เข้าสู่ห้องเรียน <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </form>
+          )}
+
+          {selectedRole === 'teacher' && (
+            <div className="space-y-3">
+              <p className="text-xs font-medium text-slate-600">
+                เลือกบัญชีคุณครู (ระบบจำกัดสิทธิ์เฉพาะระดับชั้นและห้องเรียนที่ได้รับมอบหมาย):
+              </p>
+              {db.teachers.map((t) => {
+                const gradeNames = t.assignedGradeIds
+                  .map((gid) => db.grades.find((g) => g.id === gid)?.name)
+                  .filter(Boolean)
+                  .join(', ');
+                return (
+                  <button
+                    key={t.id}
+                    onClick={() => onLoginProfile(t.profileId)}
+                    className="w-full p-4 rounded-2xl border border-slate-200 hover:border-slate-900 hover:bg-slate-50 flex items-center justify-between transition text-left"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 flex items-center justify-center">
+                        <Users className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="font-semibold text-slate-900 text-sm">{t.fullName}</div>
+                        <div className="text-xs text-slate-500 mt-0.5">
+                          ระดับชั้น: {gradeNames || '-'} • {t.assignedClassroomIds.length} ห้อง
+                        </div>
+                      </div>
+                    </div>
+                    <ArrowRight className="w-4 h-4 text-slate-400" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {selectedRole === 'admin' && (
+            <div className="space-y-3">
+              <p className="text-xs font-medium text-slate-600">
+                เข้าสู่ระบบผู้ดูแลโรงเรียนเพื่อจัดการโครงสร้างชั้นเรียนและสิทธิ์ครู:
+              </p>
+              {admins.map((a) => (
+                <button
+                  key={a.id}
+                  onClick={() => onLoginProfile(a.id)}
+                  className="w-full p-4 rounded-2xl border border-slate-200 hover:border-slate-900 hover:bg-slate-50 flex items-center justify-between transition text-left"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center justify-center">
+                      <ShieldCheck className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="font-semibold text-slate-900 text-sm">{a.fullName}</div>
+                      <div className="text-xs text-slate-500 mt-0.5">
+                        จัดการปีการศึกษา ระดับชั้น ห้องเรียน บทเรียน และบัญชีผู้ใช้
+                      </div>
+                    </div>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-slate-400" />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

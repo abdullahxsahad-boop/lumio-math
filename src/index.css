@@ -1,0 +1,98 @@
+@import "tailwindcss";
+
+@layer base {
+  html {
+    font-family: 'IBM Plex Sans Thai', 'Anuphan', system-ui, -apple-system, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    min-width: 320px;
+    background:
+      radial-gradient(circle at 8% 5%, rgba(59, 130, 246, 0.055), transparent 24rem),
+      radial-gradient(circle at 92% 18%, rgba(99, 102, 241, 0.045), transparent 28rem),
+      #f7f8fb;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    outline: none;
+  }
+
+  button,
+  [role="button"] {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 3px solid rgba(59, 130, 246, 0.16);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: #dbeafe;
+    color: #1e3a8a;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: 'Anuphan', 'IBM Plex Sans Thai', system-ui, sans-serif;
+    letter-spacing: -0.015em;
+  }
+
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+}
+
+.bg-paper-grid {
+  background-color: #F6F7F9;
+  background-image:
+    linear-gradient(rgba(248, 250, 252, 0.82), rgba(248, 250, 252, 0.82)),
+    radial-gradient(#CBD5E1 0.75px, transparent 0.75px);
+  background-size: auto, 20px 20px;
+}
+
+@keyframes lumio-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.lumio-enter {
+  animation: lumio-enter 320ms ease-out both;
+}
+
+.lumio-card {
+  border: 1px solid rgba(226, 232, 240, 0.92);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.045);
+  backdrop-filter: blur(10px);
+}
+
+.lumio-field {
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.lumio-field:focus {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.09);
+}
+
+.lumio-nav-scroll {
+  scrollbar-width: none;
+}
+
+.lumio-nav-scroll::-webkit-scrollbar {
+  display: none;
+}

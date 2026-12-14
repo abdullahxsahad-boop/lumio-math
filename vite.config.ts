@@ -1,0 +1,39 @@
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+import { VitePWA } from 'vite-plugin-pwa';
+
+const base = process.env.GITHUB_ACTIONS ? '/lumio-math/' : '/';
+
+export default defineConfig({
+  base,
+  plugins: [
+    react(),
+    tailwindcss(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['icon.svg'],
+      manifest: {
+        name: 'LUMIO - แอปเรียนรู้คณิตศาสตร์',
+        short_name: 'LUMIO',
+        description: 'แอปพลิเคชันส่งเสริมการเรียนรู้คณิตศาสตร์สำหรับนักเรียน ครู และโรงเรียน',
+        theme_color: '#1e3a8a',
+        background_color: '#f8fafc',
+        display: 'standalone',
+        orientation: 'any',
+        start_url: base,
+        icons: [
+          {
+            src: 'icon.svg',
+            sizes: 'any',
+            type: 'image/svg+xml',
+            purpose: 'any maskable',
+          },
+        ],
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
+      },
+    }),
+  ],
+});

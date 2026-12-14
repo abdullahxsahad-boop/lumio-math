@@ -1,0 +1,194 @@
+export type UserRole = 'student' | 'teacher' | 'admin';
+
+export type QuestionType = 'multiple_choice' | 'numeric';
+
+export type StudentStatus = 'active' | 'suspended' | 'transferred';
+
+export type LessonStatus = 'draft' | 'published' | 'archived';
+
+export type ExplanationPolicy = 'answer_and_explanation' | 'answer_only' | 'hidden';
+
+export type EducationLevel = GradeCategory;
+export type LearningExperience = 'kindergarten' | 'primary' | 'secondary';
+
+export interface School {
+  id: string;
+  name: string;
+  code: string;
+  currentAcademicYearId?: string;
+}
+
+export type AcademicYearStatus = 'active' | 'archived';
+
+export interface AcademicYear {
+  id: string;
+  schoolId: string;
+  yearLabel: string; // เช่น "2569"
+  isActive: boolean;
+  status: AcademicYearStatus;
+}
+
+export type GradeCategory = 'kindergarten' | 'primary' | 'secondary';
+
+export interface GradeLevel {
+  id: string;
+  schoolId: string;
+  academicYearId: string;
+  name: string; // เช่น "อ.1", "ป.5", "ม.1"
+  category: GradeCategory;
+  orderIndex: number;
+  isActive: boolean;
+}
+
+export interface Classroom {
+  id: string;
+  schoolId: string;
+  academicYearId: string;
+  gradeId: string;
+  roomNumber: number; // เช่น 1, 2
+  roomName: string;   // เช่น "ป.5/1", "ป.5/2"
+  joinCode: string;
+  isActive: boolean;
+}
+
+export interface UserProfile {
+  id: string;
+  schoolId: string;
+  role: UserRole;
+  fullName: string;
+}
+
+export interface StudentRecord {
+  id: string;
+  profileId: string;
+  schoolId: string;
+  academicYearId: string;
+  gradeId: string;
+  classroomId: string;
+  studentCode: string;
+  firstName: string;
+  lastName: string;
+  nickname?: string;
+  status: StudentStatus;
+  pinHash: string;
+  totalScore: number;
+}
+
+export interface StudentEnrollment {
+  id: string;
+  studentId: string;
+  schoolId: string;
+  academicYearId: string;
+  gradeId: string;
+  classroomId: string;
+  status: StudentStatus;
+  enrolledAt: string;
+}
+
+export interface TeacherAssignment {
+  academicYearId: string;
+  assignedGradeIds: string[];
+  assignedClassroomIds: string[];
+}
+
+export interface TeacherRecord {
+  id: string;
+  profileId: string;
+  schoolId: string;
+  fullName: string;
+  assignedGradeIds: string[];
+  assignedClassroomIds: string[];
+  assignmentsByYear?: Record<string, TeacherAssignment>;
+}
+
+export interface LessonBlock {
+  type: 'heading' | 'text' | 'example' | 'formula';
+  title?: string;
+  content: string;
+}
+
+export interface Exercise {
+  id: string;
+  lessonId: string;
+  questionText: string;
+  type: QuestionType;
+  options?: string[];
+  correctAnswer: string;
+  tolerance?: number;
+  points: number;
+  explanation: string;
+}
+
+export interface Lesson {
+  id: string;
+  schoolId: string;
+  academicYearId: string;
+  gradeId: string;
+  gradeLabel: string;
+  subject: string;
+  chapterNumber: number;
+  title: string;
+  description: string;
+  estimatedMinutes: number;
+  blocks: LessonBlock[];
+  exercises: Exercise[];
+  publishToAllClassroomsInGrade: boolean;
+  targetClassroomIds: string[];
+  createdByProfileId: string;
+  status: LessonStatus;
+  explanationPolicy: ExplanationPolicy;
+  showExplanations: boolean; // derived compatibility flag
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudentAnswerRecord {
+  questionId: string;
+  rawAnswer: string;
+  normalizedAnswer: string;
+  isCorrect: boolean;
+  earnedPoints: number;
+}
+
+export interface QuizAttempt {
+  id: string;
+  studentId: string;
+  lessonId: string;
+  academicYearId: string;
+  status: 'in_progress' | 'submitted';
+  startedAt: string;
+  submittedAt?: string;
+  currentQuestionIndex: number;
+  draftAnswers: Record<string, string>;
+  gradedAnswers?: StudentAnswerRecord[];
+  score: number;
+  maxScore: number;
+  percentage: number;
+  correctCount: number;
+  wrongCount: number;
+  unansweredCount: number;
+}
+
+export interface LessonScoreSummary {
+  studentId: string;
+  lessonId: string;
+  academicYearId: string;
+  bestScore: number;
+  maxScore: number;
+  attemptsCount: number;
+  lastSubmittedAt: string;
+}
+
+export interface AppDatabase {
+  school: School;
+  academicYears: AcademicYear[];
+  grades: GradeLevel[];
+  classrooms: Classroom[];
+  users: UserProfile[];
+  students: StudentRecord[];
+  studentEnrollments: StudentEnrollment[];
+  teachers: TeacherRecord[];
+  lessons: Lesson[];
+  quizAttempts: QuizAttempt[];
+  scores: LessonScoreSummary[];
+}

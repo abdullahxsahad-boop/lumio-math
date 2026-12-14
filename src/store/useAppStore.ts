@@ -1,0 +1,1137 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  canManageLessonExercises,
+  canStudentAccessLesson,
+  validateExercisePayload,
+  validateLessonWriteAccess,
+} from '../services/accessControl';
+import { createDataRepository } from '../services/dataRepository';
+import {
+  computeGradeOrderIndex,
+  findDuplicateClassroom,
+  findDuplicateJoinCode,
+} from '../services/gradeClassroomService';
+import {
+  AppDatabase,
+  Classroom,
+  Exercise,
+  ExplanationPolicy,
+  GradeCategory,
+  GradeLevel,
+  Lesson,
+  LessonStatus,
+  QuizAttempt,
+  StudentAnswerRecord,
+  StudentRecord,
+  StudentStatus,
+  UserProfile,
+} from '../types';
+import { evaluateAnswer } from '../utils/mathChecker';
+import { hashPin } from '../utils/pinHash';
+
+export interface ActionResult<T = undefined> {
+  ok: boolean;
+  error?: string;
+  data?: T;
+}
+
+export interface ClassroomActionResult extends ActionResult<Classroom> {
+  duplicateClassroom?: Classroom;
+  duplicateJoinCodeClassroom?: Classroom;
+}
+
+export function useAppStore() {
+  const repository = useMemo(() => createDataRepository(), []);
+  const [db, setDb] = useState<AppDatabase>(() => repository.loadDatabase());
+  const [currentProfileId, setCurrentProfileId] = useState<string | null>(() =>
+    repository.loadSessionUserId()
+  );
+  const [selectedAcademicYearId, setSelectedAcademicYearId] = useState<string>(() => {
+    const initialDb = repository.loadDatabase();
+    const saved = repository.loadSelectedAcademicYearId();
+    if (saved && initialDb.academicYears.some((y) => y.id === saved)) {
+      return saved;
+    }
+    return initialDb.academicYears.find((y) => y.isActive)?.id ?? initialDb.academicYears[0]?.id ?? '';
+  });
+
+  useEffect(() => {
+    repository.saveDatabase(db);
+  }, [db, repository]);
+
+  useEffect(() => {
+    repository.saveSessionUserId(currentProfileId);
+  }, [currentProfileId, repository]);
+
+  useEffect(() => {
+    repository.saveSelectedAcademicYearId(selectedAcademicYearId || null);
+  }, [selectedAcademicYearId, repository]);
+
+  const schoolCurrentAcademicYearId: string =
+    db.school.currentAcademicYearId ??
+    db.academicYears.find((y) => y.isActive)?.id ??
+    db.academicYears[0]?.id ??
+    '';
+
+  const selectAcademicYear = (yearId: string) => {
+    if (db.academicYears.some((y) => y.id === yearId)) {
+      setSelectedAcademicYearId(yearId);
+    }
+  };
+
+  const currentUser: UserProfile | null =
+    db.users.find((u) => u.id === currentProfileId) ?? null;
+
+  const currentStudent: StudentRecord | null =
+    currentUser?.role === 'student'
+      ? db.students.find((s) => s.profileId === currentUser.id) ?? null
+      : null;
+
+  const currentTeacher =
+    currentUser?.role === 'teacher'
+      ? db.teachers.find((t) => t.profileId === currentUser.id) ?? null
+      : null;
+
+  const loginAsProfile = (profileId: string) => {
+    setCurrentProfileId(profileId);
+  };
+
+  const registerAndLoginStudent = (params: {
+    classroomId: string;
+    firstName: string;
+    lastName: string;
+    nickname?: string;
+    studentCode: string;
+    pin: string;
+  }): StudentRecord => {
+    const classroom = db.classrooms.find((c) => c.id === params.classroomId);
+    if (!classroom) {
+      throw new Error('ไม่พบห้องเรียนที่เลือก');
+    }
+    if (classroom.academicYearId !== schoolCurrentAcademicYearId) {
+      throw new Error('ห้องเรียนนี้ไม่ได้อยู่ในปีการศึกษาปัจจุบันของโรงเรียน');
+    }
+
+    const existing = db.students.find(
+      (s) =>
+        s.academicYearId === classroom.academicYearId &&
+        s.studentCode === params.studentCode.trim()
+    );
+
+    if (existing) {
+      setCurrentProfileId(existing.profileId);
+      return existing;
+    }
+
+    const nowId = Date.now();
+    const profileId = `prof-stu-${nowId}`;
+    const fullName = `${params.firstName.trim()} ${params.lastName.trim()}`.trim();
+
+    const newProfile: UserProfile = {
+      id: profileId,
+      schoolId: db.school.id,
+      role: 'student',
+      fullName,
+    };
+
+    const newStudent: StudentRecord = {
+      id: `stu-${nowId}`,
+      profileId,
+      schoolId: db.school.id,
+      academicYearId: classroom.academicYearId,
+      gradeId: classroom.gradeId,
+      classroomId: classroom.id,
+      studentCode: params.studentCode.trim(),
+      firstName: params.firstName.trim(),
+      lastName: params.lastName.trim(),
+      nickname: params.nickname?.trim() || undefined,
+      status: 'active',
+      pinHash: hashPin(params.pin.trim() || '1234'),
+      totalScore: 0,
+    };
+
+    const newEnrollment = {
+      id: `enr-${classroom.academicYearId}-${newStudent.id}`,
+      studentId: newStudent.id,
+      schoolId: db.school.id,
+      academicYearId: classroom.academicYearId,
+      gradeId: classroom.gradeId,
+      classroomId: classroom.id,
+      status: 'active' as const,
+      enrolledAt: new Date().toISOString(),
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      users: [...prev.users, newProfile],
+      students: [...prev.students, newStudent],
+      studentEnrollments: [...prev.studentEnrollments, newEnrollment],
+    }));
+    setCurrentProfileId(profileId);
+    return newStudent;
+  };
+
+  const logout = () => {
+    setCurrentProfileId(null);
+  };
+
+  // --- Student Lesson Access & Quiz Lifecycle ---
+
+  const getVisibleLessonsForStudent = (student: StudentRecord): Lesson[] => {
+    return db.lessons
+      .filter((l) => canStudentAccessLesson(student, l).allowed)
+      .sort((a, b) => a.chapterNumber - b.chapterNumber);
+  };
+
+  const startOrResumeQuizAttempt = (
+    studentId: string,
+    lessonId: string
+  ): ActionResult<QuizAttempt> => {
+    const student = db.students.find((s) => s.id === studentId);
+    const lesson = db.lessons.find((l) => l.id === lessonId);
+    if (!student || !lesson) {
+      return { ok: false, error: 'ไม่พบข้อมูลนักเรียนหรือบทเรียน' };
+    }
+
+    const access = canStudentAccessLesson(student, lesson);
+    if (!access.allowed) {
+      return { ok: false, error: access.reason ?? 'ไม่มีสิทธิ์เข้าถึงบทเรียนนี้' };
+    }
+
+    const existingActive = db.quizAttempts.find(
+      (a) => a.studentId === studentId && a.lessonId === lessonId && a.status === 'in_progress'
+    );
+    if (existingActive) return { ok: true, data: existingActive };
+
+    const maxScore = lesson.exercises.reduce((s, e) => s + e.points, 0);
+
+    const newAttempt: QuizAttempt = {
+      id: `att-${Date.now()}`,
+      studentId,
+      lessonId,
+      academicYearId: lesson.academicYearId,
+      status: 'in_progress',
+      startedAt: new Date().toISOString(),
+      currentQuestionIndex: 0,
+      draftAnswers: {},
+      score: 0,
+      maxScore,
+      percentage: 0,
+      correctCount: 0,
+      wrongCount: 0,
+      unansweredCount: lesson.exercises.length,
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      quizAttempts: [...prev.quizAttempts, newAttempt],
+    }));
+
+    return { ok: true, data: newAttempt };
+  };
+
+  const updateQuizDraft = (
+    attemptId: string,
+    updates: { questionIndex?: number; answer?: { questionId: string; value: string } }
+  ) => {
+    setDb((prev) => ({
+      ...prev,
+      quizAttempts: prev.quizAttempts.map((att) => {
+        if (att.id !== attemptId || att.status !== 'in_progress') return att;
+        return {
+          ...att,
+          currentQuestionIndex: updates.questionIndex ?? att.currentQuestionIndex,
+          draftAnswers: updates.answer
+            ? { ...att.draftAnswers, [updates.answer.questionId]: updates.answer.value }
+            : att.draftAnswers,
+        };
+      }),
+    }));
+  };
+
+  const submitQuizAttempt = (attemptId: string): QuizAttempt | null => {
+    const targetAttempt = db.quizAttempts.find((a) => a.id === attemptId);
+    if (!targetAttempt) return null;
+    if (targetAttempt.status === 'submitted') return targetAttempt;
+
+    const lesson = db.lessons.find((l) => l.id === targetAttempt.lessonId);
+    if (!lesson) return null;
+    const student = db.students.find((s) => s.id === targetAttempt.studentId);
+    if (!student) return null;
+    if (canStudentAccessLesson(student, lesson).allowed === false) return null;
+
+    let score = 0;
+    let maxScore = 0;
+    let correctCount = 0;
+    let wrongCount = 0;
+    let unansweredCount = 0;
+
+    const gradedAnswers: StudentAnswerRecord[] = lesson.exercises.map((ex) => {
+      maxScore += ex.points;
+      const raw = targetAttempt.draftAnswers[ex.id] ?? '';
+      if (!raw.trim()) {
+        unansweredCount += 1;
+        return {
+          questionId: ex.id,
+          rawAnswer: '',
+          normalizedAnswer: '',
+          isCorrect: false,
+          earnedPoints: 0,
+        };
+      }
+      const res = evaluateAnswer(ex, raw);
+      if (res.isCorrect) {
+        score += res.earnedPoints;
+        correctCount += 1;
+      } else {
+        wrongCount += 1;
+      }
+      return {
+        questionId: ex.id,
+        rawAnswer: raw,
+        normalizedAnswer: res.normalizedInput,
+        isCorrect: res.isCorrect,
+        earnedPoints: res.earnedPoints,
+      };
+    });
+
+    const percentage = maxScore > 0 ? Math.round((score / maxScore) * 100) : 0;
+    const submittedAt = new Date().toISOString();
+
+    const completedAttempt: QuizAttempt = {
+      ...targetAttempt,
+      status: 'submitted',
+      submittedAt,
+      gradedAnswers,
+      score,
+      maxScore,
+      percentage,
+      correctCount,
+      wrongCount,
+      unansweredCount,
+    };
+
+    setDb((prev) => {
+      const updatedAttempts = prev.quizAttempts.map((a) =>
+        a.id === attemptId ? completedAttempt : a
+      );
+
+      const scoreIdx = prev.scores.findIndex(
+        (s) =>
+          s.studentId === targetAttempt.studentId &&
+          s.lessonId === targetAttempt.lessonId &&
+          s.academicYearId === lesson.academicYearId
+      );
+      const updatedScores = [...prev.scores];
+      if (scoreIdx >= 0) {
+        const cur = updatedScores[scoreIdx];
+        updatedScores[scoreIdx] = {
+          ...cur,
+          bestScore: Math.max(cur.bestScore, score),
+          maxScore,
+          attemptsCount: cur.attemptsCount + 1,
+          lastSubmittedAt: submittedAt,
+        };
+      } else {
+        updatedScores.push({
+          studentId: targetAttempt.studentId,
+          lessonId: targetAttempt.lessonId,
+          academicYearId: lesson.academicYearId,
+          bestScore: score,
+          maxScore,
+          attemptsCount: 1,
+          lastSubmittedAt: submittedAt,
+        });
+      }
+
+      const newTotalScore = updatedScores
+        .filter((s) => s.studentId === targetAttempt.studentId && s.academicYearId === student.academicYearId)
+        .reduce((sum, s) => sum + s.bestScore, 0);
+
+      const updatedStudents = prev.students.map((stu) =>
+        stu.id === targetAttempt.studentId ? { ...stu, totalScore: newTotalScore } : stu
+      );
+
+      return {
+        ...prev,
+        quizAttempts: updatedAttempts,
+        scores: updatedScores,
+        students: updatedStudents,
+      };
+    });
+
+    return completedAttempt;
+  };
+
+  // --- Teacher & Lesson Operations (Backend-like Access Validation) ---
+
+  const addLesson = (params: {
+    gradeId: string;
+    academicYearId: string;
+    subject: string;
+    chapterNumber: number;
+    title: string;
+    description: string;
+    estimatedMinutes: number;
+    contentText: string;
+    publishToAllClassroomsInGrade: boolean;
+    targetClassroomIds: string[];
+    explanationPolicy?: ExplanationPolicy;
+    showExplanations: boolean;
+    status: LessonStatus;
+  }): ActionResult<Lesson> => {
+    if (!currentUser) return { ok: false, error: 'กรุณาเข้าสู่ระบบ' };
+
+    const validation = validateLessonWriteAccess({
+      actorProfile: currentUser,
+      teacher: currentTeacher,
+      schoolId: db.school.id,
+      gradeId: params.gradeId,
+      academicYearId: params.academicYearId,
+      publishToAllClassroomsInGrade: params.publishToAllClassroomsInGrade,
+      targetClassroomIds: params.targetClassroomIds,
+      allClassrooms: db.classrooms,
+      allGrades: db.grades,
+      allAcademicYears: db.academicYears,
+    });
+
+    if (!validation.allowed) {
+      return { ok: false, error: validation.reason };
+    }
+
+    const gradeObj = db.grades.find((g) => g.id === params.gradeId);
+    const nowIso = new Date().toISOString();
+
+    const newLesson: Lesson = {
+      id: `les-${Date.now()}`,
+      schoolId: db.school.id,
+      academicYearId: params.academicYearId,
+      gradeId: params.gradeId,
+      gradeLabel: gradeObj?.name ?? 'ทั่วไป',
+      subject: params.subject.trim() || 'คณิตศาสตร์',
+      chapterNumber: params.chapterNumber || 1,
+      title: params.title.trim(),
+      description: params.description.trim() || 'บทเรียนคณิตศาสตร์',
+      estimatedMinutes: params.estimatedMinutes || 10,
+      blocks: [
+        { type: 'heading', content: params.title.trim() },
+        { type: 'text', content: params.contentText.trim() || 'เนื้อหาบทเรียน' },
+      ],
+      exercises: [],
+      publishToAllClassroomsInGrade: params.publishToAllClassroomsInGrade,
+      targetClassroomIds: params.publishToAllClassroomsInGrade ? [] : params.targetClassroomIds,
+      createdByProfileId: currentUser.id,
+      status: params.status,
+      explanationPolicy:
+        params.explanationPolicy ??
+        (params.showExplanations ? 'answer_and_explanation' : 'hidden'),
+      showExplanations:
+        params.explanationPolicy !== undefined
+          ? params.explanationPolicy !== 'hidden'
+          : params.showExplanations,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    setDb((prev) => ({ ...prev, lessons: [...prev.lessons, newLesson] }));
+    return { ok: true, data: newLesson };
+  };
+
+  const updateLessonStatus = (lessonId: string, status: LessonStatus): ActionResult => {
+    if (!currentUser) return { ok: false, error: 'กรุณาเข้าสู่ระบบ' };
+    const lesson = db.lessons.find((l) => l.id === lessonId);
+    if (!lesson) return { ok: false, error: 'ไม่พบบทเรียน' };
+
+    if (
+      currentUser.role === 'teacher' &&
+      (!currentTeacher || !currentTeacher.assignedGradeIds.includes(lesson.gradeId))
+    ) {
+      return { ok: false, error: 'ไม่มีสิทธิ์แก้ไขบทเรียนนอกระดับชั้นที่ได้รับมอบหมาย' };
+    }
+
+    setDb((prev) => ({
+      ...prev,
+      lessons: prev.lessons.map((l) =>
+        l.id === lessonId ? { ...l, status, updatedAt: new Date().toISOString() } : l
+      ),
+    }));
+    return { ok: true };
+  };
+
+  const updateLessonExplanationPolicy = (
+    lessonId: string,
+    explanationPolicy: ExplanationPolicy
+  ) => {
+    if (!currentUser) return;
+    const lesson = db.lessons.find((l) => l.id === lessonId);
+    if (!lesson) return;
+    if (
+      currentUser.role === 'teacher' &&
+      (!currentTeacher || !currentTeacher.assignedGradeIds.includes(lesson.gradeId))
+    ) {
+      return;
+    }
+    setDb((prev) => ({
+      ...prev,
+      lessons: prev.lessons.map((l) =>
+        l.id === lessonId
+          ? {
+              ...l,
+              explanationPolicy,
+              showExplanations: explanationPolicy !== 'hidden',
+              updatedAt: new Date().toISOString(),
+            }
+          : l
+      ),
+    }));
+  };
+
+  const toggleLessonExplanations = (lessonId: string) => {
+    if (!currentUser) return;
+    const lesson = db.lessons.find((l) => l.id === lessonId);
+    if (!lesson) return;
+    if (
+      currentUser.role === 'teacher' &&
+      (!currentTeacher || !currentTeacher.assignedGradeIds.includes(lesson.gradeId))
+    ) {
+      return;
+    }
+    setDb((prev) => ({
+      ...prev,
+      lessons: prev.lessons.map((l) =>
+        l.id === lessonId
+          ? { ...l, showExplanations: !l.showExplanations, updatedAt: new Date().toISOString() }
+          : l
+      ),
+    }));
+  };
+
+  const addExerciseToLesson = (
+    lessonId: string,
+    exercise: Omit<Exercise, 'id' | 'lessonId'>
+  ): ActionResult<Exercise> => {
+    if (!currentUser) return { ok: false, error: 'กรุณาเข้าสู่ระบบ' };
+    const lesson = db.lessons.find((l) => l.id === lessonId);
+    if (!lesson) return { ok: false, error: 'ไม่พบบทเรียน' };
+
+    const perm = canManageLessonExercises({
+      actorProfile: currentUser,
+      teacher: currentTeacher,
+      lesson,
+      academicYears: db.academicYears,
+    });
+    if (!perm.allowed) return { ok: false, error: perm.reason };
+
+    const valid = validateExercisePayload(exercise);
+    if (!valid.allowed) return { ok: false, error: valid.reason };
+
+    const newExercise: Exercise = { ...exercise, id: `ex-${Date.now()}`, lessonId };
+    setDb((prev) => ({
+      ...prev,
+      lessons: prev.lessons.map((les) =>
+        les.id === lessonId
+          ? {
+              ...les,
+              exercises: [...les.exercises, newExercise],
+              updatedAt: new Date().toISOString(),
+            }
+          : les
+      ),
+    }));
+    return { ok: true, data: newExercise };
+  };
+
+  const updateExerciseInLesson = (
+    lessonId: string,
+    exerciseId: string,
+    updates: Omit<Exercise, 'id' | 'lessonId'>
+  ): ActionResult<Exercise> => {
+    if (!currentUser) return { ok: false, error: 'กรุณาเข้าสู่ระบบ' };
+    const lesson = db.lessons.find((l) => l.id === lessonId);
+    if (!lesson) return { ok: false, error: 'ไม่พบบทเรียน' };
+
+    const perm = canManageLessonExercises({
+      actorProfile: currentUser,
+      teacher: currentTeacher,
+      lesson,
+      academicYears: db.academicYears,
+    });
+    if (!perm.allowed) return { ok: false, error: perm.reason };
+
+    if (!lesson.exercises.some((ex) => ex.id === exerciseId)) {
+      return { ok: false, error: 'ไม่พบคำถามที่ต้องการแก้ไข' };
+    }
+
+    const valid = validateExercisePayload(updates);
+    if (!valid.allowed) return { ok: false, error: valid.reason };
+
+    const updatedExercise: Exercise = { ...updates, id: exerciseId, lessonId };
+    // Preserve existing quizAttempts, student answers, and historical scores untouched
+    setDb((prev) => ({
+      ...prev,
+      lessons: prev.lessons.map((les) =>
+        les.id === lessonId
+          ? {
+              ...les,
+              exercises: les.exercises.map((ex) =>
+                ex.id === exerciseId ? updatedExercise : ex
+              ),
+              updatedAt: new Date().toISOString(),
+            }
+          : les
+      ),
+    }));
+    return { ok: true, data: updatedExercise };
+  };
+
+  const deleteExerciseFromLesson = (lessonId: string, exerciseId: string): ActionResult => {
+    if (!currentUser) return { ok: false, error: 'กรุณาเข้าสู่ระบบ' };
+    const lesson = db.lessons.find((l) => l.id === lessonId);
+    if (!lesson) return { ok: false, error: 'ไม่พบบทเรียน' };
+
+    const perm = canManageLessonExercises({
+      actorProfile: currentUser,
+      teacher: currentTeacher,
+      lesson,
+      academicYears: db.academicYears,
+    });
+    if (!perm.allowed) return { ok: false, error: perm.reason };
+
+    if (!lesson.exercises.some((ex) => ex.id === exerciseId)) {
+      return { ok: false, error: 'ไม่พบคำถามที่ต้องการลบ' };
+    }
+
+    // Preserve existing quizAttempts, student answers, and historical scores untouched
+    setDb((prev) => ({
+      ...prev,
+      lessons: prev.lessons.map((les) =>
+        les.id === lessonId
+          ? {
+              ...les,
+              exercises: les.exercises.filter((ex) => ex.id !== exerciseId),
+              updatedAt: new Date().toISOString(),
+            }
+          : les
+      ),
+    }));
+    return { ok: true };
+  };
+
+  // --- Admin Operations ---
+
+  const updateSchoolName = (name: string) => {
+    if (currentUser?.role !== 'admin') return;
+    if (!name.trim()) return;
+    setDb((prev) => ({
+      ...prev,
+      school: { ...prev.school, name: name.trim() || prev.school.name },
+    }));
+  };
+
+  const addAcademicYear = (yearLabel: string): ActionResult => {
+    if (currentUser?.role !== 'admin') {
+      return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้น' };
+    }
+    const normalized = yearLabel.trim();
+    if (!normalized) return { ok: false, error: 'กรุณากรอกปีการศึกษา' };
+    if (db.academicYears.some((y) => y.yearLabel === normalized)) {
+      return { ok: false, error: `ปีการศึกษา ${normalized} มีอยู่ในระบบแล้ว` };
+    }
+    const newYear = {
+      id: `ay-${Date.now()}`,
+      schoolId: db.school.id,
+      yearLabel: normalized,
+      isActive: false,
+      status: 'active' as const,
+    };
+    setDb((prev) => ({ ...prev, academicYears: [...prev.academicYears, newYear] }));
+    return { ok: true };
+  };
+
+  const setActiveAcademicYear = (yearId: string) => {
+    if (currentUser?.role !== 'admin') return;
+    const target = db.academicYears.find((y) => y.id === yearId);
+    if (!target || target.status === 'archived') return;
+    setDb((prev) => ({
+      ...prev,
+      school: { ...prev.school, currentAcademicYearId: yearId },
+      academicYears: prev.academicYears.map((y) => ({ ...y, isActive: y.id === yearId })),
+    }));
+    setSelectedAcademicYearId(yearId);
+  };
+
+  const toggleArchiveAcademicYear = (yearId: string): ActionResult => {
+    if (currentUser?.role !== 'admin') return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้น' };
+    const target = db.academicYears.find((y) => y.id === yearId);
+    if (!target) return { ok: false, error: 'ไม่พบปีการศึกษา' };
+    if (target.isActive && target.status === 'active') {
+      return { ok: false, error: 'ไม่สามารถ Archive ปีการศึกษาที่กำลังใช้งานอยู่ได้ กรุณาเปลี่ยนปีหลักก่อน' };
+    }
+    const nextStatus = target.status === 'archived' ? 'active' : 'archived';
+    setDb((prev) => ({
+      ...prev,
+      academicYears: prev.academicYears.map((y) =>
+        y.id === yearId ? { ...y, status: nextStatus } : y
+      ),
+    }));
+    return { ok: true };
+  };
+
+  const getAcademicYearImpact = (yearId: string) => ({
+    grades: db.grades.filter((g) => g.academicYearId === yearId).length,
+    classrooms: db.classrooms.filter((c) => c.academicYearId === yearId).length,
+    enrollments: db.studentEnrollments.filter((e) => e.academicYearId === yearId).length,
+    lessons: db.lessons.filter((l) => l.academicYearId === yearId).length,
+    scores: db.scores.filter((s) => s.academicYearId === yearId).length,
+  });
+
+  const deleteAcademicYearSafely = (yearId: string): ActionResult => {
+    if (currentUser?.role !== 'admin') return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้น' };
+    const target = db.academicYears.find((y) => y.id === yearId);
+    if (!target) return { ok: false, error: 'ไม่พบปีการศึกษา' };
+    if (target.isActive) {
+      return { ok: false, error: 'ไม่สามารถลบปีการศึกษาที่กำลังใช้งานอยู่ได้' };
+    }
+    setDb((prev) => {
+      const remainingYears = prev.academicYears.filter((y) => y.id !== yearId);
+      return {
+        ...prev,
+        academicYears: remainingYears,
+        grades: prev.grades.filter((g) => g.academicYearId !== yearId),
+        classrooms: prev.classrooms.filter((c) => c.academicYearId !== yearId),
+        studentEnrollments: prev.studentEnrollments.filter((e) => e.academicYearId !== yearId),
+        lessons: prev.lessons.filter((l) => l.academicYearId !== yearId),
+        quizAttempts: prev.quizAttempts.filter((a) => a.academicYearId !== yearId),
+        scores: prev.scores.filter((s) => s.academicYearId !== yearId),
+      };
+    });
+    if (selectedAcademicYearId === yearId) {
+      const fallback = db.academicYears.find((y) => y.id !== yearId);
+      setSelectedAcademicYearId(fallback?.id ?? '');
+    }
+    return { ok: true };
+  };
+
+  const addGrade = (
+    name: string,
+    category: GradeCategory,
+    academicYearId: string
+  ): ActionResult<GradeLevel> => {
+    if (currentUser?.role !== 'admin') {
+      return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้นที่สามารถเพิ่มระดับชั้นได้' };
+    }
+    const year = db.academicYears.find((y) => y.id === academicYearId);
+    if (!year || year.schoolId !== db.school.id) {
+      return { ok: false, error: 'ไม่พบปีการศึกษาที่เลือก' };
+    }
+    if (year.status === 'archived') {
+      return { ok: false, error: 'ปีการศึกษานี้ถูก Archive แล้ว ไม่สามารถเพิ่มระดับชั้นได้' };
+    }
+    const normalized = name.trim();
+    if (!normalized) {
+      return { ok: false, error: 'กรุณากรอกชื่อระดับชั้น' };
+    }
+    if (
+      db.grades.some(
+        (g) =>
+          g.schoolId === db.school.id &&
+          g.academicYearId === academicYearId &&
+          g.name === normalized
+      )
+    ) {
+      return { ok: false, error: `ระดับชั้น "${normalized}" มีอยู่แล้วในปีการศึกษา ${year.yearLabel}` };
+    }
+    const newGrade: GradeLevel = {
+      id: `grd-${Date.now()}`,
+      schoolId: db.school.id,
+      academicYearId,
+      name: normalized,
+      category,
+      orderIndex: computeGradeOrderIndex(normalized, category, db.grades.length),
+      isActive: true,
+    };
+    setDb((prev) => ({ ...prev, grades: [...prev.grades, newGrade] }));
+    return { ok: true, data: newGrade };
+  };
+
+  const toggleGradeActive = (gradeId: string) => {
+    if (currentUser?.role !== 'admin') return;
+    const grade = db.grades.find((g) => g.id === gradeId);
+    if (!grade) return;
+    const year = db.academicYears.find((y) => y.id === grade.academicYearId);
+    if (year?.status === 'archived') return;
+    setDb((prev) => ({
+      ...prev,
+      grades: prev.grades.map((g) => (g.id === gradeId ? { ...g, isActive: !g.isActive } : g)),
+    }));
+  };
+
+  const addClassroom = (params: {
+    academicYearId: string;
+    gradeId: string;
+    roomNumber: number;
+    joinCode: string;
+  }): ClassroomActionResult => {
+    if (currentUser?.role !== 'admin') {
+      return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้นที่สามารถเพิ่มห้องเรียนได้' };
+    }
+    const grade = db.grades.find((g) => g.id === params.gradeId);
+    const year = db.academicYears.find((y) => y.id === params.academicYearId);
+    if (!grade || grade.schoolId !== db.school.id) {
+      return { ok: false, error: 'กรุณาเลือกระดับชั้นที่ถูกต้อง' };
+    }
+    if (!year || year.schoolId !== db.school.id) {
+      return { ok: false, error: 'กรุณาเลือกปีการศึกษาที่ถูกต้อง' };
+    }
+    if (year.status === 'archived') {
+      return { ok: false, error: 'ปีการศึกษานี้ถูก Archive แล้ว ไม่สามารถเพิ่มห้องเรียนได้' };
+    }
+    if (grade.academicYearId !== params.academicYearId) {
+      return { ok: false, error: 'ระดับชั้นที่เลือกไม่ได้อยู่ในปีการศึกษาเดียวกัน' };
+    }
+    if (!Number.isInteger(params.roomNumber) || params.roomNumber < 1) {
+      return { ok: false, error: 'เลขห้องต้องเป็นจำนวนเต็มตั้งแต่ 1 ขึ้นไป' };
+    }
+    const normalizedCode = params.joinCode.trim().toUpperCase();
+    if (!normalizedCode) {
+      return { ok: false, error: 'กรุณากรอกรหัสเข้าห้องเรียน' };
+    }
+
+    const duplicateRoom = findDuplicateClassroom(db.classrooms, {
+      schoolId: db.school.id,
+      academicYearId: params.academicYearId,
+      gradeId: params.gradeId,
+      roomNumber: params.roomNumber,
+    });
+    if (duplicateRoom) {
+      return {
+        ok: false,
+        error: `ห้องเรียน ${duplicateRoom.roomName} มีอยู่ในระบบแล้ว`,
+        duplicateClassroom: duplicateRoom,
+      };
+    }
+
+    const duplicateCode = findDuplicateJoinCode(db.classrooms, normalizedCode);
+    if (duplicateCode) {
+      return {
+        ok: false,
+        error: `รหัสเข้าห้อง "${normalizedCode}" ถูกใช้งานแล้วในห้อง ${duplicateCode.roomName}`,
+        duplicateJoinCodeClassroom: duplicateCode,
+      };
+    }
+
+    const roomName = `${grade.name}/${params.roomNumber}`;
+    const newRoom: Classroom = {
+      id: `cls-${Date.now()}`,
+      schoolId: db.school.id,
+      academicYearId: params.academicYearId,
+      gradeId: params.gradeId,
+      roomNumber: params.roomNumber,
+      roomName,
+      joinCode: normalizedCode,
+      isActive: true,
+    };
+    setDb((prev) => ({ ...prev, classrooms: [...prev.classrooms, newRoom] }));
+    return { ok: true, data: newRoom };
+  };
+
+  const updateClassroom = (params: {
+    classroomId: string;
+    academicYearId: string;
+    gradeId: string;
+    roomNumber: number;
+    joinCode: string;
+  }): ClassroomActionResult => {
+    if (currentUser?.role !== 'admin') {
+      return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้นที่สามารถแก้ไขห้องเรียนได้' };
+    }
+    const existing = db.classrooms.find((c) => c.id === params.classroomId);
+    if (!existing) {
+      return { ok: false, error: 'ไม่พบห้องเรียนที่ต้องการแก้ไข' };
+    }
+    const grade = db.grades.find((g) => g.id === params.gradeId);
+    const year = db.academicYears.find((y) => y.id === params.academicYearId);
+    if (!grade || !year) {
+      return { ok: false, error: 'ระดับชั้นหรือปีการศึกษาไม่ถูกต้อง' };
+    }
+    if (!Number.isInteger(params.roomNumber) || params.roomNumber < 1) {
+      return { ok: false, error: 'เลขห้องต้องเป็นจำนวนเต็มตั้งแต่ 1 ขึ้นไป' };
+    }
+    const normalizedCode = params.joinCode.trim().toUpperCase();
+    if (!normalizedCode) {
+      return { ok: false, error: 'กรุณากรอกรหัสเข้าห้องเรียน' };
+    }
+
+    const duplicateRoom = findDuplicateClassroom(db.classrooms, {
+      schoolId: existing.schoolId,
+      academicYearId: params.academicYearId,
+      gradeId: params.gradeId,
+      roomNumber: params.roomNumber,
+      excludeClassroomId: existing.id,
+    });
+    if (duplicateRoom) {
+      return {
+        ok: false,
+        error: `ห้องเรียน ${duplicateRoom.roomName} มีอยู่ในระบบแล้ว`,
+        duplicateClassroom: duplicateRoom,
+      };
+    }
+
+    const duplicateCode = findDuplicateJoinCode(db.classrooms, normalizedCode, existing.id);
+    if (duplicateCode) {
+      return {
+        ok: false,
+        error: `รหัสเข้าห้อง "${normalizedCode}" ถูกใช้งานแล้วในห้อง ${duplicateCode.roomName}`,
+        duplicateJoinCodeClassroom: duplicateCode,
+      };
+    }
+
+    const updatedRoom: Classroom = {
+      ...existing,
+      academicYearId: params.academicYearId,
+      gradeId: params.gradeId,
+      roomNumber: params.roomNumber,
+      roomName: `${grade.name}/${params.roomNumber}`,
+      joinCode: normalizedCode,
+    };
+
+    // Preserve UUID (existing.id) and keep student/teacher/lesson links intact
+    setDb((prev) => ({
+      ...prev,
+      classrooms: prev.classrooms.map((c) => (c.id === existing.id ? updatedRoom : c)),
+      students: prev.students.map((s) =>
+        s.classroomId === existing.id
+          ? {
+              ...s,
+              gradeId: updatedRoom.gradeId,
+              academicYearId: updatedRoom.academicYearId,
+            }
+          : s
+      ),
+    }));
+
+    return { ok: true, data: updatedRoom };
+  };
+
+  const toggleClassroomActive = (classroomId: string) => {
+    if (currentUser?.role !== 'admin') return;
+    if (!db.classrooms.some((c) => c.id === classroomId)) return;
+    setDb((prev) => ({
+      ...prev,
+      classrooms: prev.classrooms.map((c) =>
+        c.id === classroomId ? { ...c, isActive: !c.isActive } : c
+      ),
+    }));
+  };
+
+  const addTeacher = (
+    fullName: string,
+    assignedGradeIds: string[],
+    assignedClassroomIds: string[]
+  ) => {
+    if (currentUser?.role !== 'admin') return;
+    if (!fullName.trim()) return;
+    const validGrades = assignedGradeIds.filter((id) =>
+      db.grades.some((g) => g.id === id && g.schoolId === db.school.id)
+    );
+    const validClassrooms = assignedClassroomIds.filter((id) =>
+      db.classrooms.some(
+        (c) =>
+          c.id === id &&
+          c.schoolId === db.school.id &&
+          validGrades.includes(c.gradeId)
+      )
+    );
+    const nowId = Date.now();
+    const profileId = `prof-tch-${nowId}`;
+    setDb((prev) => ({
+      ...prev,
+      users: [
+        ...prev.users,
+        { id: profileId, schoolId: db.school.id, role: 'teacher', fullName: fullName.trim() },
+      ],
+      teachers: [
+        ...prev.teachers,
+        {
+          id: `tch-${nowId}`,
+          profileId,
+          schoolId: db.school.id,
+          fullName: fullName.trim(),
+          assignedGradeIds: validGrades,
+          assignedClassroomIds: validClassrooms,
+        },
+      ],
+    }));
+  };
+
+  const updateTeacherAssignments = (
+    teacherId: string,
+    academicYearId: string,
+    assignedGradeIds: string[],
+    assignedClassroomIds: string[]
+  ) => {
+    if (currentUser?.role !== 'admin') return;
+    if (!db.teachers.some((t) => t.id === teacherId)) return;
+    const validGrades = assignedGradeIds.filter((id) =>
+      db.grades.some(
+        (g) => g.id === id && g.schoolId === db.school.id && g.academicYearId === academicYearId
+      )
+    );
+    const validClassrooms = assignedClassroomIds.filter((id) =>
+      db.classrooms.some(
+        (c) =>
+          c.id === id &&
+          c.schoolId === db.school.id &&
+          c.academicYearId === academicYearId &&
+          validGrades.includes(c.gradeId)
+      )
+    );
+    const activeYearId = db.academicYears.find((y) => y.isActive)?.id ?? academicYearId;
+    setDb((prev) => ({
+      ...prev,
+      teachers: prev.teachers.map((t) => {
+        if (t.id !== teacherId) return t;
+        const nextByYear = {
+          ...(t.assignmentsByYear ?? {}),
+          [academicYearId]: {
+            academicYearId,
+            assignedGradeIds: validGrades,
+            assignedClassroomIds: validClassrooms,
+          },
+        };
+        return {
+          ...t,
+          assignmentsByYear: nextByYear,
+          assignedGradeIds: academicYearId === activeYearId ? validGrades : t.assignedGradeIds,
+          assignedClassroomIds:
+            academicYearId === activeYearId ? validClassrooms : t.assignedClassroomIds,
+        };
+      }),
+    }));
+  };
+
+  const transferOrUpdateStudent = (
+    studentId: string,
+    updates: { classroomId?: string; status?: StudentStatus; academicYearId?: string }
+  ) => {
+    if (currentUser?.role !== 'admin') return;
+    setDb((prev) => {
+      const targetRoom = updates.classroomId
+        ? prev.classrooms.find((c) => c.id === updates.classroomId)
+        : undefined;
+      const targetYearId = targetRoom?.academicYearId ?? updates.academicYearId;
+
+      const updatedEnrollments = [...prev.studentEnrollments];
+      if (targetRoom) {
+        const enrIdx = updatedEnrollments.findIndex(
+          (e) => e.studentId === studentId && e.academicYearId === targetRoom.academicYearId
+        );
+        if (enrIdx >= 0) {
+          updatedEnrollments[enrIdx] = {
+            ...updatedEnrollments[enrIdx],
+            gradeId: targetRoom.gradeId,
+            classroomId: targetRoom.id,
+            status: updates.status ?? updatedEnrollments[enrIdx].status,
+          };
+        } else {
+          updatedEnrollments.push({
+            id: `enr-${targetRoom.academicYearId}-${studentId}`,
+            studentId,
+            schoolId: prev.school.id,
+            academicYearId: targetRoom.academicYearId,
+            gradeId: targetRoom.gradeId,
+            classroomId: targetRoom.id,
+            status: updates.status ?? 'active',
+            enrolledAt: new Date().toISOString(),
+          });
+        }
+      } else if (updates.status && targetYearId) {
+        const enrIdx = updatedEnrollments.findIndex(
+          (e) => e.studentId === studentId && e.academicYearId === targetYearId
+        );
+        if (enrIdx >= 0) {
+          updatedEnrollments[enrIdx] = {
+            ...updatedEnrollments[enrIdx],
+            status: updates.status,
+          };
+        }
+      }
+
+      return {
+        ...prev,
+        studentEnrollments: updatedEnrollments,
+        students: prev.students.map((s) =>
+          s.id === studentId
+            ? {
+                ...s,
+                classroomId: targetRoom ? targetRoom.id : s.classroomId,
+                gradeId: targetRoom ? targetRoom.gradeId : s.gradeId,
+                academicYearId: targetRoom ? targetRoom.academicYearId : s.academicYearId,
+                status: updates.status ?? s.status,
+              }
+            : s
+        ),
+      };
+    });
+  };
+
+  const applyRestoredDatabase = (restoredDb: AppDatabase): ActionResult => {
+    if (currentUser?.role !== 'admin') {
+      return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้นที่สามารถ Restore ข้อมูลได้' };
+    }
+    if (restoredDb.school.id !== db.school.id) {
+      return { ok: false, error: 'School ID ไม่ตรงกับสิทธิ์ผู้ดูแลระบบ' };
+    }
+    setDb(restoredDb);
+    return { ok: true };
+  };
+
+  const resetDemoData = () => {
+    if (currentUser?.role !== 'admin') return;
+    const fresh = repository.resetToSeed();
+    setDb(fresh);
+    setCurrentProfileId(null);
+  };
+
+  return {
+    repositoryMode: repository.mode,
+    repositoryModeLabel: repository.modeLabel,
+    db,
+    currentUser,
+    currentStudent,
+    currentTeacher,
+    loginAsProfile,
+    registerAndLoginStudent,
+    logout,
+    getVisibleLessonsForStudent,
+    startOrResumeQuizAttempt,
+    updateQuizDraft,
+    submitQuizAttempt,
+    addLesson,
+    updateLessonStatus,
+    updateLessonExplanationPolicy,
+    toggleLessonExplanations,
+    addExerciseToLesson,
+    updateExerciseInLesson,
+    deleteExerciseFromLesson,
+    schoolCurrentAcademicYearId,
+    selectedAcademicYearId,
+    selectAcademicYear,
+    updateSchoolName,
+    addAcademicYear,
+    setActiveAcademicYear,
+    toggleArchiveAcademicYear,
+    getAcademicYearImpact,
+    deleteAcademicYearSafely,
+    addGrade,
+    toggleGradeActive,
+    addClassroom,
+    updateClassroom,
+    toggleClassroomActive,
+    addTeacher,
+    updateTeacherAssignments,
+    transferOrUpdateStudent,
+    applyRestoredDatabase,
+    resetDemoData,
+  };
+}
