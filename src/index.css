@@ -96,3 +96,12 @@
 .lumio-nav-scroll::-webkit-scrollbar {
   display: none;
 }
+
+/* Prevent automatic viewport zoom on iOS Safari when focusing form controls (< 16px) on mobile */
+@media (max-width: 767px) {
+  input:not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl),
+  textarea:not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl),
+  select:not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl) {
+    font-size: 16px;
+  }
+}
