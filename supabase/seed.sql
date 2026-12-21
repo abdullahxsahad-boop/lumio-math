@@ -38,7 +38,7 @@ on conflict (school_id, academic_year_id, name) do nothing;
 
 insert into public.classrooms (id, school_id, academic_year_id, grade_id, room_number, room_name, join_code, is_active)
 select
-  'a0000000-0000-4000-8000-0000000002' || lpad(to_char(g.order_index, 'FM00'), 2, '0'),
+  gen_random_uuid(),
   g.school_id, g.academic_year_id, g.id, 1,
   g.name || '/1',
   'SIM-' || replace(replace(replace(g.name, 'อ.', 'K'), 'ป.', 'P'), 'ม.', 'M') || 'A',
