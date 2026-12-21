@@ -201,7 +201,9 @@ export class LocalStorageAdapter implements DataRepository {
  */
 export class ExcelFileAdapter implements DataRepository {
   readonly mode = 'local_excel' as const;
-  readonly modeLabel = 'Excel ในเครื่อง (data/lumio.xlsx)';
+  readonly modeLabel = import.meta.env.DEV
+    ? 'Excel ในเครื่อง (data/lumio.xlsx)'
+    : 'โหมดทดลอง (เบราว์เซอร์เครื่องนี้)';
   private fallback = new LocalStorageAdapter();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private saveQueue: Promise<unknown> = Promise.resolve();
