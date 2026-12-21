@@ -1,23 +1,24 @@
+import { exportSchoolBackupTables } from "../_shared/backupTables.ts";
 import { buildExcelFromTables } from "../_shared/excelWorkbook.ts";
-import { corsHeaders, jsonResponse, missingSecrets } from "../_shared/http.ts";
+import { handleCorsPreflight, jsonResponse, missingSecrets } from "../_shared/http.ts";
 
 Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    return handleCorsPreflight(request, "POST, OPTIONS");
   }
   if (request.method !== "POST") {
-    return jsonResponse({ error: "METHOD_NOT_ALLOWED" }, 405);
+    return jsonResponse({ error: "METHOD_NOT_ALLOWED" }, 405, request, "POST, OPTIONS");
   }
 
   const cronSecret = Deno.env.get("BACKUP_CRON_TOKEN");
   const suppliedSecret = request.headers.get("x-backup-cron-token");
   if (!cronSecret || !suppliedSecret || suppliedSecret !== cronSecret) {
-    return jsonResponse({ error: "SCHEDULER_AUTHENTICATION_FAILED" }, 401);
+    return jsonResponse({ error: "SCHEDULER_AUTHENTICATION_FAILED" }, 401, request, "POST, OPTIONS");
   }
 
   const missing = missingSecrets(["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]);
   if (missing.length > 0) {
-    return jsonResponse({ error: "BACKUP_WORKER_NOT_CONFIGURED", missing }, 503);
+    return jsonResponse({ error: "BACKUP_WORKER_NOT_CONFIGURED", missing }, 503, request, "POST, OPTIONS");
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -30,14 +31,20 @@ Deno.serve(async (request: Request) => {
     "Content-Type": "application/json",
   };
 
+  const sbFetch = (path: string, init: RequestInit = {}) =>
+    fetch(`${supabaseUrl}${path}`, {
+      ...init,
+      headers: { ...headers, ...(init.headers ?? {}) },
+    });
+
   // Daily idempotency key in Asia/Bangkok date
   const bkkDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(
     new Date()
   );
 
-  const schoolsRes = await fetch(`${supabaseUrl}/rest/v1/schools?select=id,name,code`, { headers });
+  const schoolsRes = await sbFetch("/rest/v1/schools?select=id,name,code");
   if (!schoolsRes.ok) {
-    return jsonResponse({ error: "SCHOOL_QUERY_FAILED" }, 503);
+    return jsonResponse({ error: "SCHOOL_QUERY_FAILED" }, 503, request, "POST, OPTIONS");
   }
   const schools: Array<{ id: string; name: string; code: string }> = await schoolsRes.json();
 
@@ -45,9 +52,8 @@ Deno.serve(async (request: Request) => {
 
   for (const school of schools) {
     const idempotencyKey = `daily_full_${school.id}_${bkkDate}`;
-    const existingRes = await fetch(
-      `${supabaseUrl}/rest/v1/backup_runs?select=backup_id&idempotency_key=eq.${idempotencyKey}&limit=1`,
-      { headers }
+    const existingRes = await sbFetch(
+      `/rest/v1/backup_runs?select=backup_id&idempotency_key=eq.${idempotencyKey}&limit=1`
     );
     const existing = await existingRes.json();
     if (Array.isArray(existing) && existing.length > 0) {
@@ -57,47 +63,14 @@ Deno.serve(async (request: Request) => {
 
     const backupId = crypto.randomUUID();
     try {
-      const [academicYears, grades, classrooms, teachers, students, lessons] = await Promise.all([
-        fetch(
-          `${supabaseUrl}/rest/v1/academic_years?select=id,school_id,year_label,is_active&school_id=eq.${school.id}`,
-          { headers }
-        ).then((r) => r.json()),
-        fetch(
-          `${supabaseUrl}/rest/v1/grades?select=id,school_id,name,category,order_index,is_active&school_id=eq.${school.id}`,
-          { headers }
-        ).then((r) => r.json()),
-        fetch(
-          `${supabaseUrl}/rest/v1/classrooms?select=id,school_id,academic_year_id,grade_id,room_number,room_name,join_code,is_active&school_id=eq.${school.id}`,
-          { headers }
-        ).then((r) => r.json()),
-        fetch(
-          `${supabaseUrl}/rest/v1/teachers?select=id,profile_id,school_id,full_name&school_id=eq.${school.id}`,
-          { headers }
-        ).then((r) => r.json()),
-        fetch(
-          `${supabaseUrl}/rest/v1/students?select=id,profile_id,school_id,academic_year_id,grade_id,classroom_id,student_code,first_name,last_name,nickname,status,total_score&school_id=eq.${school.id}`,
-          { headers }
-        ).then((r) => r.json()),
-        fetch(
-          `${supabaseUrl}/rest/v1/lessons?select=id,school_id,academic_year_id,grade_id,subject,chapter_number,title,description,estimated_minutes,content_blocks,publish_all_in_grade,status,show_explanations,created_at,updated_at&school_id=eq.${school.id}`,
-          { headers }
-        ).then((r) => r.json()),
-      ]);
+      const tables = await exportSchoolBackupTables({ sbFetch, schoolId: school.id });
 
       const { bytes, tableCounts } = await buildExcelFromTables({
         backupId,
         backupType: "full",
         schoolId: school.id,
         academicYearId: null,
-        tables: {
-          Schools: [school],
-          Academic_Years: academicYears,
-          Grades: grades,
-          Classrooms: classrooms,
-          Teachers: teachers,
-          Students: students,
-          Lessons: lessons,
-        },
+        tables,
       });
 
       const storagePath = `${school.id}/${backupId}.xlsx`;
@@ -106,8 +79,7 @@ Deno.serve(async (request: Request) => {
         headers: {
           apikey: serviceRoleKey,
           Authorization: `Bearer ${serviceRoleKey}`,
-          "Content-Type":
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         },
         body: bytes,
       });
@@ -117,9 +89,8 @@ Deno.serve(async (request: Request) => {
       }
 
       const totalRows = Object.values(tableCounts).reduce((a, b) => a + b, 0);
-      await fetch(`${supabaseUrl}/rest/v1/backup_runs`, {
+      await sbFetch("/rest/v1/backup_runs", {
         method: "POST",
-        headers,
         body: JSON.stringify({
           backup_id: backupId,
           school_id: school.id,
@@ -136,11 +107,23 @@ Deno.serve(async (request: Request) => {
         }),
       });
 
+      await sbFetch("/rest/v1/backup_audit_logs", {
+        method: "POST",
+        body: JSON.stringify({
+          school_id: school.id,
+          action_type: "scheduled_backup",
+          backup_id: backupId,
+          actor_label: "SCHEDULER_2300_BKK",
+          status: "success",
+          details: { fileSizeBytes: bytes.byteLength, tableCounts },
+          completed_at: new Date().toISOString(),
+        }),
+      });
+
       results.push({ schoolId: school.id, status: "success", backupId });
     } catch (err) {
-      await fetch(`${supabaseUrl}/rest/v1/backup_runs`, {
+      await sbFetch("/rest/v1/backup_runs", {
         method: "POST",
-        headers,
         body: JSON.stringify({
           backup_id: backupId,
           school_id: school.id,
@@ -154,5 +137,5 @@ Deno.serve(async (request: Request) => {
     }
   }
 
-  return jsonResponse({ ok: true, dateBkk: bkkDate, results });
+  return jsonResponse({ ok: true, dateBkk: bkkDate, results }, 200, request, "POST, OPTIONS");
 });

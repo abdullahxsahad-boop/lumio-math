@@ -1,18 +1,72 @@
 @import "tailwindcss";
 
+:root {
+  /* Surface & Canvas */
+  --lumio-bg: #f8fafc;
+  --lumio-surface: #ffffff;
+  --lumio-surface-muted: #f1f5f9;
+  --lumio-surface-elevated: #ffffff;
+
+  /* Borders */
+  --lumio-border: #e2e8f0;
+  --lumio-border-strong: #cbd5e1;
+
+  /* Typography */
+  --lumio-ink: #0f172a;
+  --lumio-ink-secondary: #334155;
+  --lumio-muted: #64748b;
+
+  /* Brand & Accent */
+  --lumio-primary: #1d4ed8;
+  --lumio-primary-hover: #1e40af;
+  --lumio-primary-soft: #eff6ff;
+  --lumio-accent: #4f46e5;
+  --lumio-accent-soft: #eef2ff;
+
+  /* Semantic Status */
+  --lumio-success: #15803d;
+  --lumio-success-soft: #f0fdf4;
+  --lumio-success-border: #bbf7d0;
+  --lumio-warning: #b45309;
+  --lumio-warning-soft: #fffbeb;
+  --lumio-warning-border: #fde68a;
+  --lumio-danger: #b91c1c;
+  --lumio-danger-soft: #fef2f2;
+  --lumio-danger-border: #fecaca;
+  --lumio-info: #0369a1;
+  --lumio-info-soft: #f0f9ff;
+  --lumio-info-border: #bae6fd;
+
+  /* Radii */
+  --lumio-radius-sm: 0.5rem;
+  --lumio-radius-md: 0.75rem;
+  --lumio-radius-lg: 1rem;
+  --lumio-radius-xl: 1.25rem;
+
+  /* Elevation */
+  --lumio-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --lumio-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --lumio-shadow-md: 0 4px 12px rgba(15, 23, 42, 0.06), 0 2px 4px rgba(15, 23, 42, 0.04);
+  --lumio-shadow-lg: 0 12px 28px rgba(15, 23, 42, 0.08), 0 4px 8px rgba(15, 23, 42, 0.04);
+}
+
 @layer base {
   html {
     font-family: 'IBM Plex Sans Thai', 'Anuphan', system-ui, -apple-system, sans-serif;
     -webkit-tap-highlight-color: transparent;
     scroll-behavior: smooth;
+    overscroll-behavior-y: contain;
   }
 
   body {
     min-width: 320px;
-    background:
-      radial-gradient(circle at 8% 5%, rgba(59, 130, 246, 0.055), transparent 24rem),
-      radial-gradient(circle at 92% 18%, rgba(99, 102, 241, 0.045), transparent 28rem),
-      #f7f8fb;
+    color: var(--lumio-ink);
+    background-color: var(--lumio-bg);
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
   }
 
   button,
@@ -30,8 +84,9 @@
   button:focus-visible,
   input:focus-visible,
   textarea:focus-visible,
-  select:focus-visible {
-    outline: 3px solid rgba(59, 130, 246, 0.16);
+  select:focus-visible,
+  a:focus-visible {
+    outline: 2px solid var(--lumio-primary);
     outline-offset: 2px;
   }
 
@@ -51,17 +106,17 @@
 }
 
 .bg-paper-grid {
-  background-color: #F6F7F9;
+  background-color: var(--lumio-bg);
   background-image:
-    linear-gradient(rgba(248, 250, 252, 0.82), rgba(248, 250, 252, 0.82)),
-    radial-gradient(#CBD5E1 0.75px, transparent 0.75px);
+    linear-gradient(rgba(248, 250, 252, 0.85), rgba(248, 250, 252, 0.85)),
+    radial-gradient(#cbd5e1 0.75px, transparent 0.75px);
   background-size: auto, 20px 20px;
 }
 
 @keyframes lumio-enter {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -70,14 +125,13 @@
 }
 
 .lumio-enter {
-  animation: lumio-enter 320ms ease-out both;
+  animation: lumio-enter 200ms ease-out both;
 }
 
 .lumio-card {
-  border: 1px solid rgba(226, 232, 240, 0.92);
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.045);
-  backdrop-filter: blur(10px);
+  border: 1px solid var(--lumio-border);
+  background: var(--lumio-surface);
+  box-shadow: var(--lumio-shadow-sm);
 }
 
 .lumio-field {
@@ -85,8 +139,8 @@
 }
 
 .lumio-field:focus {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.09);
+  border-color: var(--lumio-primary);
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.1);
 }
 
 .lumio-nav-scroll {
@@ -95,6 +149,21 @@
 
 .lumio-nav-scroll::-webkit-scrollbar {
   display: none;
+}
+
+/* Respect user motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .lumio-enter {
+    animation: none;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* Prevent automatic viewport zoom on iOS Safari when focusing form controls (< 16px) on mobile */

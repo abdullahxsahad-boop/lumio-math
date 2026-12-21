@@ -18,6 +18,18 @@ set academic_year_id = coalesce(
 )
 where g.academic_year_id is null;
 
+-- Fail loudly (rather than silently leaving NULL) if a grade has no derivable year;
+-- run a manual backfill for the reported rows before re-running this migration.
+do $$
+begin
+  if exists (select 1 from public.grades where academic_year_id is null) then
+    raise exception 'GRADES_ACADEMIC_YEAR_BACKFILL_INCOMPLETE';
+  end if;
+end $$;
+
+alter table public.grades
+  alter column academic_year_id set not null;
+
 alter table public.grades
   drop constraint if exists grades_school_id_name_key;
 
@@ -55,6 +67,16 @@ set academic_year_id = g.academic_year_id
 from public.grades g
 where g.id = tg.grade_id and tg.academic_year_id is null;
 
+do $$
+begin
+  if exists (select 1 from public.teacher_grades where academic_year_id is null) then
+    raise exception 'TEACHER_GRADES_ACADEMIC_YEAR_BACKFILL_INCOMPLETE';
+  end if;
+end $$;
+
+alter table public.teacher_grades
+  alter column academic_year_id set not null;
+
 alter table public.teacher_classrooms
   add column if not exists academic_year_id uuid references public.academic_years(id) on delete cascade;
 
@@ -62,6 +84,16 @@ update public.teacher_classrooms tc
 set academic_year_id = c.academic_year_id
 from public.classrooms c
 where c.id = tc.classroom_id and tc.academic_year_id is null;
+
+do $$
+begin
+  if exists (select 1 from public.teacher_classrooms where academic_year_id is null) then
+    raise exception 'TEACHER_CLASSROOMS_ACADEMIC_YEAR_BACKFILL_INCOMPLETE';
+  end if;
+end $$;
+
+alter table public.teacher_classrooms
+  alter column academic_year_id set not null;
 
 -- 5. Quiz Attempts & Scores: add academic_year_id derived from lesson
 alter table public.quiz_attempts
@@ -72,6 +104,16 @@ set academic_year_id = l.academic_year_id
 from public.lessons l
 where l.id = qa.lesson_id and qa.academic_year_id is null;
 
+do $$
+begin
+  if exists (select 1 from public.quiz_attempts where academic_year_id is null) then
+    raise exception 'QUIZ_ATTEMPTS_ACADEMIC_YEAR_BACKFILL_INCOMPLETE';
+  end if;
+end $$;
+
+alter table public.quiz_attempts
+  alter column academic_year_id set not null;
+
 alter table public.scores
   add column if not exists academic_year_id uuid references public.academic_years(id) on delete restrict;
 
@@ -80,17 +122,45 @@ set academic_year_id = l.academic_year_id
 from public.lessons l
 where l.id = sc.lesson_id and sc.academic_year_id is null;
 
+do $$
+begin
+  if exists (select 1 from public.scores where academic_year_id is null) then
+    raise exception 'SCORES_ACADEMIC_YEAR_BACKFILL_INCOMPLETE';
+  end if;
+end $$;
+
+alter table public.scores
+  alter column academic_year_id set not null;
+
 create index if not exists idx_quiz_attempts_year on public.quiz_attempts (academic_year_id, student_id);
 create index if not exists idx_scores_year on public.scores (academic_year_id, student_id);
 
 -- 6. RLS Policies enforcing Academic Year Isolation
+-- SECURITY DEFINER helper (mirrors current_profile_id()): resolves the caller's
+-- student row WITHOUT going through the students RLS policy. Policies below must
+-- use this instead of subquerying public.students, otherwise
+-- students -> student_enrollments -> students policies recurse infinitely
+-- ("infinite recursion detected in policy for relation students").
+create or replace function public.current_student_id()
+returns uuid
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select id
+  from public.students
+  where profile_id = current_profile_id()
+  limit 1;
+$$;
+
 alter table public.student_enrollments enable row level security;
 
 drop policy if exists "student_enrollments_scoped" on public.student_enrollments;
 create policy "student_enrollments_scoped" on public.student_enrollments
   for select using (
     current_profile_role() = 'admin'
-    or student_id in (select id from public.students where profile_id = current_profile_id())
+    or student_id = current_student_id()
     or (
       current_profile_role() = 'teacher'
       and exists (

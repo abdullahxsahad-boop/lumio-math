@@ -1,4 +1,4 @@
-import ExcelJS from 'exceljs';
+import type ExcelJS from 'exceljs';
 import {
   AcademicYear,
   AppDatabase,
@@ -112,6 +112,22 @@ interface ParsedWorkbookData {
   lessons: Lesson[];
   quizAttempts: QuizAttempt[];
   scores: LessonScoreSummary[];
+}
+
+declare const require: ((id: string) => { default?: typeof ExcelJS }) | undefined;
+
+async function loadExcelJS(): Promise<typeof ExcelJS> {
+  try {
+    const mod = await import('exceljs');
+    return (mod.default ?? mod) as typeof ExcelJS;
+  } catch (err) {
+    if (typeof require === 'function') {
+      const pkg = 'exceljs';
+      const mod = require(pkg);
+      return (mod?.default ?? mod) as typeof ExcelJS;
+    }
+    throw err;
+  }
 }
 
 /**
@@ -243,7 +259,8 @@ export async function createExcelBackupBuffer(params: {
     (s) => scopedStudentIds.has(s.studentId) && scopedLessonIds.has(s.lessonId)
   );
 
-  const workbook = new ExcelJS.Workbook();
+  const ExcelJSRuntime = await loadExcelJS();
+  const workbook = new ExcelJSRuntime.Workbook();
   workbook.creator = 'LUMIO Backup Service';
   workbook.created = new Date(createdAtIso);
 
@@ -599,7 +616,8 @@ export async function previewExcelRestore(params: {
     return emptyResult('ขนาดไฟล์ไม่ถูกต้องหรือเกิน 25 MB');
   }
 
-  const workbook = new ExcelJS.Workbook();
+  const ExcelJSRuntime = await loadExcelJS();
+  const workbook = new ExcelJSRuntime.Workbook();
   try {
     await workbook.xlsx.load(fileBytes.buffer.slice(fileBytes.byteOffset, fileBytes.byteOffset + fileBytes.byteLength));
   } catch {

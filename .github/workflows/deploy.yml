@@ -29,6 +29,12 @@ jobs:
         run: npm ci
       - name: Build website
         run: npm run build
+        env:
+          # Set these as GitHub repo Variables (Settings > Secrets and variables >
+          # Actions > Variables). Empty = demo/Excel-fallback mode on Pages.
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_SUPABASE_SCHOOL_CODE: ${{ vars.VITE_SUPABASE_SCHOOL_CODE }}
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

@@ -1,5 +1,13 @@
+project_id = "plewybkegllrifpvsydn"
+
 [functions.backup-admin]
 verify_jwt = false
 
 [functions.backup-worker]
 verify_jwt = false
+
+[functions.student-pin-auth]
+verify_jwt = false
+
+[functions.staff-admin]
+verify_jwt = true

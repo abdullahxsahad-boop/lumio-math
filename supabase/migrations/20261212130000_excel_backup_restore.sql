@@ -67,6 +67,7 @@ set public = false,
 -- Restrict storage.objects in lumio-backups strictly to service_role (Edge Functions handle Admin auth & signed URLs)
 drop policy if exists "lumio_backups_no_direct_client_access" on storage.objects;
 create policy "lumio_backups_no_direct_client_access" on storage.objects
+  as restrictive
   for all
   to authenticated, anon
   using (bucket_id <> 'lumio-backups')

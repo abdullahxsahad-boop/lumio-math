@@ -1,8 +1,9 @@
 import { SEED_DATABASE } from '../data/seedData';
 import { AppDatabase } from '../types';
+import { SupabaseDataRepository } from './supabaseDataRepository';
 
 export interface DataRepository {
-  readonly mode: 'local_demo' | 'supabase';
+  readonly mode: 'local_demo' | 'local_excel' | 'supabase';
   readonly modeLabel: string;
   loadDatabase(): AppDatabase;
   saveDatabase(db: AppDatabase): void;
@@ -11,6 +12,17 @@ export interface DataRepository {
   loadSelectedAcademicYearId(): string | null;
   saveSelectedAcademicYearId(yearId: string | null): void;
   resetToSeed(): AppDatabase;
+  loadDatabaseAsync(): Promise<AppDatabase>;
+  saveDatabaseAsync(db: AppDatabase, role?: 'teacher' | 'admin'): Promise<void>;
+  getSessionProfileId(): Promise<string | null>;
+  authenticateStudent(schoolCode: string, studentCode: string, pin: string): Promise<string>;
+  authenticateStaff(email: string, password: string, role: 'teacher' | 'admin'): Promise<string>;
+  registerStudentRemote(input: { classroomId: string; joinCode: string; firstName: string; lastName: string; nickname?: string; studentCode: string; pin: string }): Promise<string>;
+  signOutAsync(): Promise<void>;
+  saveQuizDraft(attempt: AppDatabase['quizAttempts'][number]): Promise<void>;
+  submitQuizAttempt(attemptId: string, draftAnswers: Record<string, string>): Promise<AppDatabase['quizAttempts'][number] | null>;
+  startQuizAttempt(lessonId: string): Promise<AppDatabase['quizAttempts'][number]>;
+  createTeacherAccount(input: { fullName: string; email: string; password: string }): Promise<void>;
 }
 
 const STORAGE_KEY = 'lumio_math_db_v3';
@@ -166,12 +178,121 @@ export class LocalStorageAdapter implements DataRepository {
     }
     return SEED_DATABASE;
   }
+
+  async loadDatabaseAsync(): Promise<AppDatabase> { return this.loadDatabase(); }
+  async saveDatabaseAsync(db: AppDatabase): Promise<void> { this.saveDatabase(db); }
+  async getSessionProfileId(): Promise<string | null> { return this.loadSessionUserId(); }
+  async authenticateStudent(): Promise<string> { throw new Error('Local demo ใช้การตรวจ PIN ในหน้าแอป'); }
+  async authenticateStaff(): Promise<string> { throw new Error('Local demo ใช้การเลือกบัญชีตัวอย่าง'); }
+  async registerStudentRemote(): Promise<string> { throw new Error('Local demo ใช้การลงทะเบียนในเครื่อง'); }
+  async signOutAsync(): Promise<void> { this.saveSessionUserId(null); }
+  async saveQuizDraft(): Promise<void> { /* LocalStorage state is saved through saveDatabase. */ }
+  async submitQuizAttempt(): Promise<AppDatabase['quizAttempts'][number] | null> { return null; }
+  async startQuizAttempt(): Promise<AppDatabase['quizAttempts'][number]> { throw new Error('ใช้โหมดตัวอย่างสำหรับเริ่มแบบทดสอบ'); }
+  async createTeacherAccount(): Promise<void> { throw new Error('Local demo ใช้การสร้างบัญชีตัวอย่าง'); }
+}
+
+/**
+ * Interim private storage: the local Excel server (server/excelServer.mjs)
+ * keeps the whole database in data/lumio.xlsx on this machine.
+ * LocalStorage acts as an offline cache/fallback: if the Excel server is not
+ * running, the app still works exactly like LocalStorageAdapter, and the
+ * first successful load seeds the Excel file from the cache.
+ */
+export class ExcelFileAdapter implements DataRepository {
+  readonly mode = 'local_excel' as const;
+  readonly modeLabel = 'Excel ในเครื่อง (data/lumio.xlsx)';
+  private fallback = new LocalStorageAdapter();
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private saveQueue: Promise<unknown> = Promise.resolve();
+
+  loadDatabase(): AppDatabase {
+    return this.fallback.loadDatabase();
+  }
+
+  saveDatabase(db: AppDatabase): void {
+    this.fallback.saveDatabase(db);
+    this.queueExcelSave(db);
+  }
+
+  private queueExcelSave(db: AppDatabase): Promise<unknown> {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    const write = new Promise<unknown>((resolve, reject) => {
+      this.saveTimer = setTimeout(() => {
+        this.saveTimer = null;
+        this.saveQueue = this.saveQueue
+          .then(() => this.putToExcel(db))
+          .then(resolve, reject);
+      }, 600);
+    });
+    write.catch(() => undefined);
+    return write;
+  }
+
+  private async putToExcel(db: AppDatabase): Promise<void> {
+    const res = await fetch('/api/data', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ db }),
+    });
+    if (!res.ok) {
+      const detail = await res.json().catch(() => null);
+      throw new Error(`บันทึก Excel ไม่สำเร็จ (${res.status})${detail?.error ? `: ${detail.error}` : ''}`);
+    }
+  }
+
+  loadSessionUserId(): string | null { return this.fallback.loadSessionUserId(); }
+  saveSessionUserId(userId: string | null): void { this.fallback.saveSessionUserId(userId); }
+  loadSelectedAcademicYearId(): string | null { return this.fallback.loadSelectedAcademicYearId(); }
+  saveSelectedAcademicYearId(yearId: string | null): void { this.fallback.saveSelectedAcademicYearId(yearId); }
+
+  resetToSeed(): AppDatabase {
+    const fresh = this.fallback.resetToSeed();
+    this.queueExcelSave(fresh);
+    return fresh;
+  }
+
+  async loadDatabaseAsync(): Promise<AppDatabase> {
+    try {
+      const res = await fetch('/api/data');
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.db) {
+          const migrated = migrateDatabaseIfNeeded(data.db as AppDatabase);
+          this.fallback.saveDatabase(migrated);
+          return migrated;
+        }
+        // Excel file does not exist yet: seed it from the local cache/seed.
+        const local = this.fallback.loadDatabase();
+        await this.putToExcel(local).catch(() => undefined);
+        return local;
+      }
+    } catch {
+      // Excel server offline — transparently fall back to LocalStorage.
+    }
+    return this.fallback.loadDatabase();
+  }
+
+  async saveDatabaseAsync(db: AppDatabase): Promise<void> {
+    this.fallback.saveDatabase(db);
+    await this.queueExcelSave(db);
+  }
+  async getSessionProfileId(): Promise<string | null> { return this.loadSessionUserId(); }
+  async authenticateStudent(): Promise<string> { throw new Error('โหมด Excel ใช้การตรวจ PIN ในหน้าแอป'); }
+  async authenticateStaff(): Promise<string> { throw new Error('โหมด Excel ใช้การเลือกบัญชีตัวอย่าง'); }
+  async registerStudentRemote(): Promise<string> { throw new Error('โหมด Excel ใช้การลงทะเบียนในเครื่อง'); }
+  async signOutAsync(): Promise<void> { this.saveSessionUserId(null); }
+  async saveQuizDraft(): Promise<void> { /* State persists through saveDatabase -> Excel. */ }
+  async submitQuizAttempt(): Promise<AppDatabase['quizAttempts'][number] | null> { return null; }
+  async startQuizAttempt(): Promise<AppDatabase['quizAttempts'][number]> { throw new Error('ใช้โหมดตัวอย่างสำหรับเริ่มแบบทดสอบ'); }
+  async createTeacherAccount(): Promise<void> { throw new Error('โหมด Excel ใช้การสร้างบัญชีตัวอย่าง'); }
 }
 
 export class SupabaseAdapter implements DataRepository {
   readonly mode = 'supabase' as const;
-  readonly modeLabel = 'โหมดทดลอง (ยังไม่ได้เชื่อมต่อ Supabase)';
+  readonly modeLabel = 'Supabase';
   private fallback = new LocalStorageAdapter();
+  private remote = new SupabaseDataRepository();
 
   loadDatabase(): AppDatabase {
     return this.fallback.loadDatabase();
@@ -209,6 +330,18 @@ export class SupabaseAdapter implements DataRepository {
   resetToSeed(): AppDatabase {
     return this.fallback.resetToSeed();
   }
+
+  loadDatabaseAsync(): Promise<AppDatabase> { return this.remote.loadDatabase(); }
+  saveDatabaseAsync(db: AppDatabase, role: 'teacher' | 'admin' = 'admin'): Promise<void> { return this.remote.saveDatabase(db, role); }
+  getSessionProfileId(): Promise<string | null> { return this.remote.getSessionProfileId(); }
+  authenticateStudent(schoolCode: string, studentCode: string, pin: string): Promise<string> { return this.remote.authenticateStudent(schoolCode, studentCode, pin); }
+  authenticateStaff(email: string, password: string, role: 'teacher' | 'admin'): Promise<string> { return this.remote.authenticateStaff(email, password, role); }
+  registerStudentRemote(input: { classroomId: string; joinCode: string; firstName: string; lastName: string; nickname?: string; studentCode: string; pin: string }): Promise<string> { return this.remote.registerStudent(input); }
+  signOutAsync(): Promise<void> { return this.remote.signOut(); }
+  saveQuizDraft(attempt: AppDatabase['quizAttempts'][number]): Promise<void> { return this.remote.saveQuizDraft(attempt); }
+  submitQuizAttempt(attemptId: string, draftAnswers: Record<string, string>): Promise<AppDatabase['quizAttempts'][number] | null> { return this.remote.submitQuizAttempt(attemptId, draftAnswers); }
+  startQuizAttempt(lessonId: string): Promise<AppDatabase['quizAttempts'][number]> { return this.remote.startQuizAttempt(lessonId); }
+  createTeacherAccount(input: { fullName: string; email: string; password: string }): Promise<void> { return this.remote.createTeacherAccount(input); }
 }
 
 export function createDataRepository(): DataRepository {
@@ -219,5 +352,5 @@ export function createDataRepository(): DataRepository {
   if (hasSupabaseEnv) {
     return new SupabaseAdapter();
   }
-  return new LocalStorageAdapter();
+  return new ExcelFileAdapter();
 }

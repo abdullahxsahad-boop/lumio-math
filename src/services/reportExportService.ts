@@ -1,4 +1,4 @@
-import ExcelJS from 'exceljs';
+import type ExcelJS from 'exceljs';
 import { sanitizeExcelCell } from './excelBackupService';
 
 export async function exportReportToExcel(params: {
@@ -7,7 +7,9 @@ export async function exportReportToExcel(params: {
   headers: string[];
   rows: Array<Array<string | number | boolean>>;
 }): Promise<void> {
-  const workbook = new ExcelJS.Workbook();
+  const mod = await import('exceljs');
+  const ExcelJSRuntime = (mod.default ?? mod) as typeof ExcelJS;
+  const workbook = new ExcelJSRuntime.Workbook();
   const sheet = workbook.addWorksheet(params.title.slice(0, 31));
 
   sheet.addRow(params.headers);

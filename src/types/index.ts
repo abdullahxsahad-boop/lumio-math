@@ -148,6 +148,8 @@ export interface StudentAnswerRecord {
   normalizedAnswer: string;
   isCorrect: boolean;
   earnedPoints: number;
+  correctAnswer?: string | null;
+  explanation?: string | null;
 }
 
 export interface QuizAttempt {

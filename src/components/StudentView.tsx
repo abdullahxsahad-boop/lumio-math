@@ -12,12 +12,12 @@ interface StudentViewProps {
   profile: UserProfile;
   modeLabel: string;
   visibleLessons: Lesson[];
-  onStartOrResumeQuiz: (studentId: string, lessonId: string) => ActionResult<QuizAttempt>;
+  onStartOrResumeQuiz: (studentId: string, lessonId: string) => ActionResult<QuizAttempt> | Promise<ActionResult<QuizAttempt>>;
   onUpdateQuizDraft: (
     attemptId: string,
     updates: { questionIndex?: number; answer?: { questionId: string; value: string } }
   ) => void;
-  onSubmitQuiz: (attemptId: string) => QuizAttempt | null;
+  onSubmitQuiz: (attemptId: string) => QuizAttempt | null | Promise<QuizAttempt | null>;
   onLogout: () => void;
 }
 

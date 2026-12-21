@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { LogOut, Menu, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { LogOut, Menu, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 
 export interface NavItem {
   id: string;
@@ -37,6 +37,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   children,
 }) => {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const badgeStyle =
     accentColor === 'indigo'
@@ -45,24 +46,91 @@ export const AppShell: React.FC<AppShellProps> = ({
         ? 'bg-slate-100 text-slate-700 border-slate-200'
         : 'bg-blue-50 text-blue-700 border-blue-200';
 
+  const activeNavStyle =
+    accentColor === 'indigo'
+      ? 'bg-indigo-700 text-white shadow-xs'
+      : accentColor === 'slate'
+        ? 'bg-slate-900 text-white shadow-xs'
+        : 'bg-blue-700 text-white shadow-xs';
+
+  const bottomNavActiveStyle =
+    accentColor === 'indigo'
+      ? 'text-indigo-700 bg-indigo-50/90'
+      : accentColor === 'slate'
+        ? 'text-slate-900 bg-slate-100'
+        : 'text-blue-700 bg-blue-50/90';
+
   const useMobileDrawer = navItems.length > 4;
   const activeNavLabel = navItems.find((n) => n.id === activeNavId)?.label ?? brandTitle;
 
+  useEffect(() => {
+    if (!mobileDrawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileDrawerOpen(false);
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mobileDrawerOpen]);
+
   return (
-    <div className="min-h-screen bg-[#F6F7F9] flex flex-col md:flex-row">
-      {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-white border-r border-slate-200/90 z-20">
-        <div className="px-5 py-5 border-b border-slate-100 flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-base shrink-0">
-            ∑+
+    <div className="min-h-screen bg-[var(--lumio-bg,#F6F7F9)] flex flex-col md:flex-row">
+      {/* Collapsible Desktop Sidebar */}
+      <aside
+        className={`hidden md:flex md:flex-col md:fixed md:inset-y-0 bg-white border-r border-slate-200/90 z-20 transition-all duration-200 ${
+          sidebarCollapsed ? 'md:w-20' : 'md:w-64'
+        }`}
+      >
+        <div
+          className={`py-4 border-b border-slate-100 flex items-center ${
+            sidebarCollapsed ? 'px-3 justify-center' : 'px-4 justify-between gap-2'
+          }`}
+        >
+          <div className={`flex items-center gap-3 min-w-0 ${sidebarCollapsed ? 'justify-center' : ''}`}>
+            <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-base shrink-0">
+              ∑+
+            </div>
+            {!sidebarCollapsed && (
+              <div className="min-w-0">
+                <div className="font-bold text-slate-900 text-base leading-tight truncate">
+                  {brandTitle}
+                </div>
+                <div className="text-[11px] text-slate-500 truncate">{schoolName}</div>
+              </div>
+            )}
           </div>
-          <div className="min-w-0">
-            <div className="font-bold text-slate-900 text-base leading-tight">{brandTitle}</div>
-            <div className="text-[11px] text-slate-500 truncate">{schoolName}</div>
-          </div>
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(true)}
+              aria-label="ย่อแถบเมนูด้านข้าง"
+              title="ย่อแถบเมนู"
+              className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors shrink-0"
+            >
+              <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+        {sidebarCollapsed && (
+          <div className="px-3 pt-3 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(false)}
+              aria-label="ขยายแถบเมนูด้านข้าง"
+              title="ขยายแถบเมนู"
+              className="w-11 h-10 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+            >
+              <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        <nav aria-label="เมนูหลัก" className="flex-1 p-3 space-y-1 overflow-y-auto lumio-nav-scroll">
           {navItems.map((item) => {
             const active = item.id === activeNavId;
             return (
@@ -70,54 +138,75 @@ export const AppShell: React.FC<AppShellProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectNav(item.id)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
+                aria-current={active ? 'page' : undefined}
+                aria-label={sidebarCollapsed ? item.label : undefined}
+                title={sidebarCollapsed ? item.label : undefined}
+                className={`w-full min-h-[42px] flex items-center rounded-xl text-sm font-medium transition-colors ${
+                  sidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3.5 py-2.5'
+                } ${
                   active
-                    ? 'bg-slate-900 text-white shadow-xs'
+                    ? activeNavStyle
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                {item.icon}
-                <span>{item.label}</span>
+                <span className="shrink-0">{item.icon}</span>
+                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
               </button>
             );
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-100 space-y-3">
-          <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80">
-            <div className="text-xs font-semibold text-slate-900 truncate">{userName}</div>
-            <div className="text-[11px] text-slate-500 truncate mt-0.5">{userSubtitle}</div>
-            <span
-              className={`inline-block mt-2 text-[10px] font-semibold px-2 py-0.5 rounded-md border ${badgeStyle}`}
-            >
-              {modeLabel}
-            </span>
-          </div>
+        <div className="p-3 border-t border-slate-100 space-y-2.5">
+          {!sidebarCollapsed && (
+            <div className="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
+              <div className="text-xs font-semibold text-slate-900 truncate">{userName}</div>
+              <div className="text-[11px] text-slate-500 truncate mt-0.5">{userSubtitle}</div>
+              <span
+                className={`inline-block mt-2 text-[10px] font-semibold px-2 py-0.5 rounded-md border ${badgeStyle}`}
+              >
+                {modeLabel}
+              </span>
+            </div>
+          )}
           <button
             type="button"
             onClick={onLogout}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition"
+            aria-label="ออกจากระบบ"
+            title={sidebarCollapsed ? 'ออกจากระบบ' : undefined}
+            className={`w-full min-h-[40px] flex items-center justify-center rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors ${
+              sidebarCollapsed ? 'px-2 py-2' : 'gap-2 px-3 py-2'
+            }`}
           >
-            <LogOut className="w-4 h-4" /> ออกจากระบบ
+            <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+            {!sidebarCollapsed && <span>ออกจากระบบ</span>}
           </button>
         </div>
       </aside>
 
-      {/* Mobile Slide-Over Drawer for >4 nav items (Admin 8 categories) */}
-      {useMobileDrawer && mobileDrawerOpen && (
-        <div className="md:hidden fixed inset-0 z-50 flex">
+      {/* Smooth Mobile Slide-Over Drawer for >4 nav items (Admin 8 categories) */}
+      {useMobileDrawer && (
+        <div
+          aria-hidden={!mobileDrawerOpen}
+          className={`md:hidden fixed inset-0 z-50 flex transition-opacity duration-200 ${
+            mobileDrawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+          }`}
+        >
           <div
-            className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs"
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px]"
             onClick={() => setMobileDrawerOpen(false)}
           />
-          <aside className="relative w-72 max-w-[85vw] bg-white h-full flex flex-col shadow-2xl z-10">
-            <div className="px-4 py-4 border-b border-slate-100 flex items-center justify-between">
+          <aside
+            className={`relative w-72 max-w-[85vw] bg-white h-full flex flex-col shadow-2xl z-10 transition-transform duration-200 ease-out ${
+              mobileDrawerOpen ? 'translate-x-0' : '-translate-x-full'
+            }`}
+          >
+            <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-sm shrink-0">
+                <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-sm shrink-0">
                   ∑+
                 </div>
                 <div className="min-w-0">
-                  <div className="font-bold text-slate-900 text-sm">{brandTitle}</div>
+                  <div className="font-bold text-slate-900 text-sm truncate">{brandTitle}</div>
                   <div className="text-[11px] text-slate-500 truncate">{schoolName}</div>
                 </div>
               </div>
@@ -125,47 +214,51 @@ export const AppShell: React.FC<AppShellProps> = ({
                 type="button"
                 onClick={() => setMobileDrawerOpen(false)}
                 aria-label="ปิดเมนู"
-                className="p-2 rounded-xl text-slate-500 hover:bg-slate-100"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
 
-            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+            <nav aria-label="เมนูผู้ดูแลระบบ" className="flex-1 p-3 space-y-1 overflow-y-auto">
               {navItems.map((item) => {
                 const active = item.id === activeNavId;
                 return (
                   <button
                     key={item.id}
                     type="button"
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => {
                       onSelectNav(item.id);
                       setMobileDrawerOpen(false);
                     }}
-                    className={`w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition ${
-                      active
-                        ? 'bg-slate-900 text-white shadow-xs'
-                        : 'text-slate-700 hover:bg-slate-100'
+                    className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+                      active ? activeNavStyle : 'text-slate-700 hover:bg-slate-100'
                     }`}
                   >
-                    {item.icon}
-                    <span>{item.label}</span>
+                    <span className="shrink-0">{item.icon}</span>
+                    <span className="truncate">{item.label}</span>
                   </button>
                 );
               })}
             </nav>
 
-            <div className="p-4 border-t border-slate-100 space-y-2.5">
-              <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div className="p-4 border-t border-slate-100 space-y-2.5 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              <div className="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
                 <div className="text-xs font-semibold text-slate-900 truncate">{userName}</div>
-                <div className="text-[11px] text-slate-500 truncate">{userSubtitle}</div>
+                <div className="text-[11px] text-slate-500 truncate mt-0.5">{userSubtitle}</div>
+                <span
+                  className={`inline-block mt-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-md border ${badgeStyle}`}
+                >
+                  {modeLabel}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={onLogout}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="w-full min-h-[44px] flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
               >
-                <LogOut className="w-4 h-4" /> ออกจากระบบ
+                <LogOut className="w-4 h-4" aria-hidden="true" /> ออกจากระบบ
               </button>
             </div>
           </aside>
@@ -173,9 +266,13 @@ export const AppShell: React.FC<AppShellProps> = ({
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 md:pl-64 flex flex-col min-w-0">
+      <div
+        className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${
+          sidebarCollapsed ? 'md:pl-20' : 'md:pl-64'
+        }`}
+      >
         {/* Top Bar */}
-        <header className="sticky top-0 z-10 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-3.5 sm:px-6 py-3">
+        <header className="sticky top-0 z-10 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-3.5 sm:px-6 py-2.5 sm:py-3">
           <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               {useMobileDrawer ? (
@@ -183,12 +280,13 @@ export const AppShell: React.FC<AppShellProps> = ({
                   type="button"
                   onClick={() => setMobileDrawerOpen(true)}
                   aria-label="เปิดเมนู"
-                  className="md:hidden p-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 shrink-0"
+                  aria-expanded={mobileDrawerOpen}
+                  className="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 shrink-0 transition-colors"
                 >
-                  <Menu className="w-5 h-5" />
+                  <Menu className="w-5 h-5" aria-hidden="true" />
                 </button>
               ) : (
-                <div className="md:hidden w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-sm shrink-0">
+                <div className="md:hidden w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-sm shrink-0">
                   ∑+
                 </div>
               )}
@@ -197,7 +295,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   {useMobileDrawer ? activeNavLabel : userName}
                 </div>
                 <div className="text-[11px] text-slate-500 truncate md:hidden">{userSubtitle}</div>
-                <div className="hidden md:block text-sm font-semibold text-slate-800">
+                <div className="hidden md:block text-sm font-semibold text-slate-800 truncate">
                   {activeNavLabel}
                 </div>
               </div>
@@ -209,16 +307,17 @@ export const AppShell: React.FC<AppShellProps> = ({
                 type="button"
                 onClick={onLogout}
                 title="ออกจากระบบ"
-                className="md:hidden p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100"
+                aria-label="ออกจากระบบ"
+                className="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition-colors"
               >
-                <LogOut className="w-4 h-4" />
+                <LogOut className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
           </div>
         </header>
 
         <main
-          className={`flex-1 max-w-5xl w-full mx-auto p-3.5 sm:p-6 md:pb-8 ${
+          className={`flex-1 max-w-5xl w-full mx-auto p-3.5 sm:p-6 md:pb-8 min-w-0 ${
             useMobileDrawer ? 'pb-8' : 'pb-24'
           }`}
         >
@@ -228,20 +327,24 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {/* Mobile Bottom Nav for compact roles (<= 4 items: Student / Teacher) */}
       {!useMobileDrawer && (
-        <nav className="md:hidden fixed bottom-0 inset-x-0 z-20 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 py-1.5 flex justify-around">
+        <nav
+          aria-label="เมนูหลัก"
+          className="md:hidden fixed bottom-0 inset-x-0 z-20 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] flex justify-around gap-1"
+        >
           {navItems.map((item) => {
             const active = item.id === activeNavId;
             return (
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => onSelectNav(item.id)}
-                className={`flex flex-col items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-semibold transition ${
-                  active ? 'text-blue-700 bg-blue-50/70' : 'text-slate-500'
+                className={`flex-1 min-h-[44px] min-w-0 flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${
+                  active ? bottomNavActiveStyle : 'text-slate-600 hover:bg-slate-50'
                 }`}
               >
-                {item.icon}
-                <span>{item.label}</span>
+                <span className="shrink-0">{item.icon}</span>
+                <span className="truncate max-w-full">{item.label}</span>
               </button>
             );
           })}

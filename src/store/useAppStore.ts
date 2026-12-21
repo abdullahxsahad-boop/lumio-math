@@ -10,6 +10,7 @@ import {
   computeGradeOrderIndex,
   findDuplicateClassroom,
   findDuplicateJoinCode,
+  getTeacherAssignmentForYear,
 } from '../services/gradeClassroomService';
 import {
   AppDatabase,
@@ -40,11 +41,46 @@ export interface ClassroomActionResult extends ActionResult<Classroom> {
   duplicateJoinCodeClassroom?: Classroom;
 }
 
+export function getAuthoritativeAdminProfile(
+  users: UserProfile[],
+  schoolId: string
+): UserProfile | null {
+  const schoolAdmins = users.filter((u) => u.role === 'admin' && u.schoolId === schoolId);
+  if (schoolAdmins.length === 0) return null;
+  return schoolAdmins.find((u) => u.id === 'prof-adm-1') ?? schoolAdmins[0];
+}
+
+export function sanitizeSingleAdminUsers(users: UserProfile[], schoolId: string): UserProfile[] {
+  const primaryAdmin = getAuthoritativeAdminProfile(users, schoolId);
+  return users.filter((u) => {
+    if (u.role !== 'admin') return true;
+    return primaryAdmin !== null && u.id === primaryAdmin.id && u.schoolId === schoolId;
+  });
+}
+
+export function isAuthoritativeAdminUser(
+  user: UserProfile | null,
+  users: UserProfile[],
+  schoolId: string
+): boolean {
+  if (!user || user.role !== 'admin' || user.schoolId !== schoolId) return false;
+  const primaryAdmin = getAuthoritativeAdminProfile(users, schoolId);
+  return primaryAdmin !== null && user.id === primaryAdmin.id;
+}
+
 export function useAppStore() {
   const repository = useMemo(() => createDataRepository(), []);
-  const [db, setDb] = useState<AppDatabase>(() => repository.loadDatabase());
+  const [isRepositoryReady, setIsRepositoryReady] = useState(repository.mode === 'local_demo');
+  const [repositoryError, setRepositoryError] = useState<string | null>(null);
+  const [db, setDb] = useState<AppDatabase>(() => {
+    const loaded = repository.loadDatabase();
+    return {
+      ...loaded,
+      users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id),
+    };
+  });
   const [currentProfileId, setCurrentProfileId] = useState<string | null>(() =>
-    repository.loadSessionUserId()
+    repository.mode !== 'supabase' ? repository.loadSessionUserId() : null
   );
   const [selectedAcademicYearId, setSelectedAcademicYearId] = useState<string>(() => {
     const initialDb = repository.loadDatabase();
@@ -56,15 +92,46 @@ export function useAppStore() {
   });
 
   useEffect(() => {
-    repository.saveDatabase(db);
-  }, [db, repository]);
+    if (repository.mode === 'local_demo') return;
+    let active = true;
+    void (async () => {
+      try {
+        const [loaded, profileId] = await Promise.all([
+          repository.loadDatabaseAsync(),
+          repository.getSessionProfileId(),
+        ]);
+        if (!active) return;
+        setDb({ ...loaded, users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id) });
+        setCurrentProfileId(profileId);
+        setSelectedAcademicYearId(loaded.school.currentAcademicYearId ?? loaded.academicYears.find((year) => year.isActive)?.id ?? loaded.academicYears[0]?.id ?? '');
+        setIsRepositoryReady(true);
+      } catch (error) {
+        console.error('Unable to initialize Supabase repository', error);
+        if (active) {
+          setRepositoryError(error instanceof Error ? error.message : 'เชื่อมต่อ Supabase ไม่สำเร็จ');
+          setIsRepositoryReady(true);
+        }
+      }
+    })();
+    return () => { active = false; };
+  }, [repository]);
 
   useEffect(() => {
-    repository.saveSessionUserId(currentProfileId);
+    if (repository.mode === 'local_demo' || repository.mode === 'local_excel') repository.saveDatabase(db);
+    else if (isRepositoryReady && currentProfileId) {
+      const role = db.users.find((user) => user.id === currentProfileId)?.role;
+      if (role === 'admin' || role === 'teacher') {
+        void repository.saveDatabaseAsync(db, role).catch((error) => console.error('Supabase save failed', error));
+      }
+    }
+  }, [db, repository, isRepositoryReady, currentProfileId]);
+
+  useEffect(() => {
+    if (repository.mode !== 'supabase') repository.saveSessionUserId(currentProfileId);
   }, [currentProfileId, repository]);
 
   useEffect(() => {
-    repository.saveSelectedAcademicYearId(selectedAcademicYearId || null);
+    if (repository.mode !== 'supabase') repository.saveSelectedAcademicYearId(selectedAcademicYearId || null);
   }, [selectedAcademicYearId, repository]);
 
   const schoolCurrentAcademicYearId: string =
@@ -79,8 +146,21 @@ export function useAppStore() {
     }
   };
 
+  const authoritativeAdmin = useMemo(
+    () => getAuthoritativeAdminProfile(db.users, db.school.id),
+    [db.users, db.school.id]
+  );
+
   const currentUser: UserProfile | null =
-    db.users.find((u) => u.id === currentProfileId) ?? null;
+    db.users.find((u) => u.id === currentProfileId && u.schoolId === db.school.id) ?? null;
+
+  const isAuthorizedAdmin: boolean = Boolean(
+    currentUser &&
+      authoritativeAdmin &&
+      currentUser.id === authoritativeAdmin.id &&
+      currentUser.role === 'admin' &&
+      currentUser.schoolId === db.school.id
+  );
 
   const currentStudent: StudentRecord | null =
     currentUser?.role === 'student'
@@ -93,7 +173,13 @@ export function useAppStore() {
       : null;
 
   const loginAsProfile = (profileId: string) => {
-    setCurrentProfileId(profileId);
+    if (repository.mode === 'supabase') return;
+    const target = db.users.find((u) => u.id === profileId && u.schoolId === db.school.id);
+    if (!target) return;
+    if (target.role === 'admin' && target.id !== authoritativeAdmin?.id) {
+      return;
+    }
+    setCurrentProfileId(target.id);
   };
 
   const registerAndLoginStudent = (params: {
@@ -119,12 +205,17 @@ export function useAppStore() {
     );
 
     if (existing) {
-      setCurrentProfileId(existing.profileId);
-      return existing;
+      throw new Error(
+        'รหัสนักเรียนนี้ถูกลงทะเบียนในปีการศึกษานี้แล้ว กรุณาเลือกแท็บ "มีชื่อในห้องแล้ว" และกรอก PIN เพื่อเข้าสู่ระบบ'
+      );
     }
 
-    const nowId = Date.now();
-    const profileId = `prof-stu-${nowId}`;
+    if (params.pin.trim().length < 4) {
+      throw new Error('กรุณาตั้งรหัส PIN อย่างน้อย 4 หลัก');
+    }
+
+    const nowId = crypto.randomUUID();
+    const profileId = nowId;
     const fullName = `${params.firstName.trim()} ${params.lastName.trim()}`.trim();
 
     const newProfile: UserProfile = {
@@ -135,7 +226,7 @@ export function useAppStore() {
     };
 
     const newStudent: StudentRecord = {
-      id: `stu-${nowId}`,
+      id: crypto.randomUUID(),
       profileId,
       schoolId: db.school.id,
       academicYearId: classroom.academicYearId,
@@ -146,12 +237,12 @@ export function useAppStore() {
       lastName: params.lastName.trim(),
       nickname: params.nickname?.trim() || undefined,
       status: 'active',
-      pinHash: hashPin(params.pin.trim() || '1234'),
+      pinHash: hashPin(params.pin.trim()),
       totalScore: 0,
     };
 
     const newEnrollment = {
-      id: `enr-${classroom.academicYearId}-${newStudent.id}`,
+      id: crypto.randomUUID(),
       studentId: newStudent.id,
       schoolId: db.school.id,
       academicYearId: classroom.academicYearId,
@@ -171,7 +262,29 @@ export function useAppStore() {
     return newStudent;
   };
 
+  const authenticateStudent = async (studentCode: string, pin: string) => {
+    const profileId = await repository.authenticateStudent(db.school.code, studentCode, pin);
+    const loaded = await repository.loadDatabaseAsync();
+    setDb({ ...loaded, users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id) });
+    setCurrentProfileId(profileId);
+  };
+
+  const authenticateStaff = async (email: string, password: string, role: 'teacher' | 'admin') => {
+    const profileId = await repository.authenticateStaff(email, password, role);
+    const loaded = await repository.loadDatabaseAsync();
+    setDb({ ...loaded, users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id) });
+    setCurrentProfileId(profileId);
+  };
+
+  const registerStudentRemote = async (input: { classroomId: string; joinCode: string; firstName: string; lastName: string; nickname?: string; studentCode: string; pin: string }) => {
+    const profileId = await repository.registerStudentRemote(input);
+    const loaded = await repository.loadDatabaseAsync();
+    setDb({ ...loaded, users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id) });
+    setCurrentProfileId(profileId);
+  };
+
   const logout = () => {
+    if (repository.mode === 'supabase') void repository.signOutAsync().catch((error) => console.error('Supabase sign out failed', error));
     setCurrentProfileId(null);
   };
 
@@ -186,7 +299,13 @@ export function useAppStore() {
   const startOrResumeQuizAttempt = (
     studentId: string,
     lessonId: string
-  ): ActionResult<QuizAttempt> => {
+  ): ActionResult<QuizAttempt> | Promise<ActionResult<QuizAttempt>> => {
+    if (repository.mode === 'supabase') {
+      return repository.startQuizAttempt(lessonId).then((attempt) => {
+        setDb((prev) => ({ ...prev, quizAttempts: [...prev.quizAttempts.filter((item) => item.id !== attempt.id), attempt] }));
+        return { ok: true, data: attempt };
+      });
+    }
     const student = db.students.find((s) => s.id === studentId);
     const lesson = db.lessons.find((l) => l.id === lessonId);
     if (!student || !lesson) {
@@ -206,7 +325,7 @@ export function useAppStore() {
     const maxScore = lesson.exercises.reduce((s, e) => s + e.points, 0);
 
     const newAttempt: QuizAttempt = {
-      id: `att-${Date.now()}`,
+      id: crypto.randomUUID(),
       studentId,
       lessonId,
       academicYearId: lesson.academicYearId,
@@ -234,6 +353,12 @@ export function useAppStore() {
     attemptId: string,
     updates: { questionIndex?: number; answer?: { questionId: string; value: string } }
   ) => {
+    const current = db.quizAttempts.find((attempt) => attempt.id === attemptId);
+    const next = current && current.status === 'in_progress' ? {
+      ...current,
+      currentQuestionIndex: updates.questionIndex ?? current.currentQuestionIndex,
+      draftAnswers: updates.answer ? { ...current.draftAnswers, [updates.answer.questionId]: updates.answer.value } : current.draftAnswers,
+    } : null;
     setDb((prev) => ({
       ...prev,
       quizAttempts: prev.quizAttempts.map((att) => {
@@ -247,9 +372,21 @@ export function useAppStore() {
         };
       }),
     }));
+    if (repository.mode === 'supabase' && next) {
+      void repository.saveQuizDraft(next).catch((error) => console.error('Unable to save quiz draft', error));
+    }
   };
 
-  const submitQuizAttempt = (attemptId: string): QuizAttempt | null => {
+  const submitQuizAttempt = (attemptId: string): QuizAttempt | null | Promise<QuizAttempt | null> => {
+    if (repository.mode === 'supabase') {
+      const target = db.quizAttempts.find((attempt) => attempt.id === attemptId);
+      if (!target) return Promise.resolve(null);
+      return repository.submitQuizAttempt(attemptId, target.draftAnswers).then(async (attempt) => {
+        const loaded = await repository.loadDatabaseAsync();
+        setDb({ ...loaded, users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id) });
+        return attempt;
+      });
+    }
     const targetAttempt = db.quizAttempts.find((a) => a.id === attemptId);
     if (!targetAttempt) return null;
     if (targetAttempt.status === 'submitted') return targetAttempt;
@@ -381,6 +518,9 @@ export function useAppStore() {
     status: LessonStatus;
   }): ActionResult<Lesson> => {
     if (!currentUser) return { ok: false, error: 'กรุณาเข้าสู่ระบบ' };
+    if (!isAuthorizedAdmin && currentUser.role !== 'teacher') {
+      return { ok: false, error: 'ไม่มีสิทธิ์สร้างบทเรียน' };
+    }
 
     const validation = validateLessonWriteAccess({
       actorProfile: currentUser,
@@ -403,7 +543,7 @@ export function useAppStore() {
     const nowIso = new Date().toISOString();
 
     const newLesson: Lesson = {
-      id: `les-${Date.now()}`,
+      id: crypto.randomUUID(),
       schoolId: db.school.id,
       academicYearId: params.academicYearId,
       gradeId: params.gradeId,
@@ -439,12 +579,18 @@ export function useAppStore() {
 
   const updateLessonStatus = (lessonId: string, status: LessonStatus): ActionResult => {
     if (!currentUser) return { ok: false, error: 'กรุณาเข้าสู่ระบบ' };
+    if (!isAuthorizedAdmin && currentUser.role !== 'teacher') {
+      return { ok: false, error: 'เฉพาะผู้ดูแลระบบหรือครูผู้สอนเท่านั้นที่สามารถเปลี่ยนสถานะบทเรียนได้' };
+    }
     const lesson = db.lessons.find((l) => l.id === lessonId);
     if (!lesson) return { ok: false, error: 'ไม่พบบทเรียน' };
 
     if (
       currentUser.role === 'teacher' &&
-      (!currentTeacher || !currentTeacher.assignedGradeIds.includes(lesson.gradeId))
+      (!currentTeacher ||
+        !getTeacherAssignmentForYear(currentTeacher, lesson.academicYearId).assignedGradeIds.includes(
+          lesson.gradeId
+        ))
     ) {
       return { ok: false, error: 'ไม่มีสิทธิ์แก้ไขบทเรียนนอกระดับชั้นที่ได้รับมอบหมาย' };
     }
@@ -463,11 +609,15 @@ export function useAppStore() {
     explanationPolicy: ExplanationPolicy
   ) => {
     if (!currentUser) return;
+    if (!isAuthorizedAdmin && currentUser.role !== 'teacher') return;
     const lesson = db.lessons.find((l) => l.id === lessonId);
     if (!lesson) return;
     if (
       currentUser.role === 'teacher' &&
-      (!currentTeacher || !currentTeacher.assignedGradeIds.includes(lesson.gradeId))
+      (!currentTeacher ||
+        !getTeacherAssignmentForYear(currentTeacher, lesson.academicYearId).assignedGradeIds.includes(
+          lesson.gradeId
+        ))
     ) {
       return;
     }
@@ -488,11 +638,15 @@ export function useAppStore() {
 
   const toggleLessonExplanations = (lessonId: string) => {
     if (!currentUser) return;
+    if (!isAuthorizedAdmin && currentUser.role !== 'teacher') return;
     const lesson = db.lessons.find((l) => l.id === lessonId);
     if (!lesson) return;
     if (
       currentUser.role === 'teacher' &&
-      (!currentTeacher || !currentTeacher.assignedGradeIds.includes(lesson.gradeId))
+      (!currentTeacher ||
+        !getTeacherAssignmentForYear(currentTeacher, lesson.academicYearId).assignedGradeIds.includes(
+          lesson.gradeId
+        ))
     ) {
       return;
     }
@@ -511,6 +665,9 @@ export function useAppStore() {
     exercise: Omit<Exercise, 'id' | 'lessonId'>
   ): ActionResult<Exercise> => {
     if (!currentUser) return { ok: false, error: 'กรุณาเข้าสู่ระบบ' };
+    if (!isAuthorizedAdmin && currentUser.role !== 'teacher') {
+      return { ok: false, error: 'ไม่มีสิทธิ์เพิ่มคำถาม' };
+    }
     const lesson = db.lessons.find((l) => l.id === lessonId);
     if (!lesson) return { ok: false, error: 'ไม่พบบทเรียน' };
 
@@ -525,7 +682,7 @@ export function useAppStore() {
     const valid = validateExercisePayload(exercise);
     if (!valid.allowed) return { ok: false, error: valid.reason };
 
-    const newExercise: Exercise = { ...exercise, id: `ex-${Date.now()}`, lessonId };
+    const newExercise: Exercise = { ...exercise, id: crypto.randomUUID(), lessonId };
     setDb((prev) => ({
       ...prev,
       lessons: prev.lessons.map((les) =>
@@ -547,6 +704,9 @@ export function useAppStore() {
     updates: Omit<Exercise, 'id' | 'lessonId'>
   ): ActionResult<Exercise> => {
     if (!currentUser) return { ok: false, error: 'กรุณาเข้าสู่ระบบ' };
+    if (!isAuthorizedAdmin && currentUser.role !== 'teacher') {
+      return { ok: false, error: 'ไม่มีสิทธิ์แก้ไขคำถาม' };
+    }
     const lesson = db.lessons.find((l) => l.id === lessonId);
     if (!lesson) return { ok: false, error: 'ไม่พบบทเรียน' };
 
@@ -586,6 +746,9 @@ export function useAppStore() {
 
   const deleteExerciseFromLesson = (lessonId: string, exerciseId: string): ActionResult => {
     if (!currentUser) return { ok: false, error: 'กรุณาเข้าสู่ระบบ' };
+    if (!isAuthorizedAdmin && currentUser.role !== 'teacher') {
+      return { ok: false, error: 'ไม่มีสิทธิ์ลบคำถาม' };
+    }
     const lesson = db.lessons.find((l) => l.id === lessonId);
     if (!lesson) return { ok: false, error: 'ไม่พบบทเรียน' };
 
@@ -620,7 +783,7 @@ export function useAppStore() {
   // --- Admin Operations ---
 
   const updateSchoolName = (name: string) => {
-    if (currentUser?.role !== 'admin') return;
+    if (!isAuthorizedAdmin) return;
     if (!name.trim()) return;
     setDb((prev) => ({
       ...prev,
@@ -629,7 +792,7 @@ export function useAppStore() {
   };
 
   const addAcademicYear = (yearLabel: string): ActionResult => {
-    if (currentUser?.role !== 'admin') {
+    if (!isAuthorizedAdmin) {
       return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้น' };
     }
     const normalized = yearLabel.trim();
@@ -638,7 +801,7 @@ export function useAppStore() {
       return { ok: false, error: `ปีการศึกษา ${normalized} มีอยู่ในระบบแล้ว` };
     }
     const newYear = {
-      id: `ay-${Date.now()}`,
+      id: crypto.randomUUID(),
       schoolId: db.school.id,
       yearLabel: normalized,
       isActive: false,
@@ -649,7 +812,7 @@ export function useAppStore() {
   };
 
   const setActiveAcademicYear = (yearId: string) => {
-    if (currentUser?.role !== 'admin') return;
+    if (!isAuthorizedAdmin) return;
     const target = db.academicYears.find((y) => y.id === yearId);
     if (!target || target.status === 'archived') return;
     setDb((prev) => ({
@@ -661,7 +824,7 @@ export function useAppStore() {
   };
 
   const toggleArchiveAcademicYear = (yearId: string): ActionResult => {
-    if (currentUser?.role !== 'admin') return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้น' };
+    if (!isAuthorizedAdmin) return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้น' };
     const target = db.academicYears.find((y) => y.id === yearId);
     if (!target) return { ok: false, error: 'ไม่พบปีการศึกษา' };
     if (target.isActive && target.status === 'active') {
@@ -686,7 +849,7 @@ export function useAppStore() {
   });
 
   const deleteAcademicYearSafely = (yearId: string): ActionResult => {
-    if (currentUser?.role !== 'admin') return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้น' };
+    if (!isAuthorizedAdmin) return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้น' };
     const target = db.academicYears.find((y) => y.id === yearId);
     if (!target) return { ok: false, error: 'ไม่พบปีการศึกษา' };
     if (target.isActive) {
@@ -717,7 +880,7 @@ export function useAppStore() {
     category: GradeCategory,
     academicYearId: string
   ): ActionResult<GradeLevel> => {
-    if (currentUser?.role !== 'admin') {
+    if (!isAuthorizedAdmin) {
       return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้นที่สามารถเพิ่มระดับชั้นได้' };
     }
     const year = db.academicYears.find((y) => y.id === academicYearId);
@@ -742,7 +905,7 @@ export function useAppStore() {
       return { ok: false, error: `ระดับชั้น "${normalized}" มีอยู่แล้วในปีการศึกษา ${year.yearLabel}` };
     }
     const newGrade: GradeLevel = {
-      id: `grd-${Date.now()}`,
+      id: crypto.randomUUID(),
       schoolId: db.school.id,
       academicYearId,
       name: normalized,
@@ -755,7 +918,7 @@ export function useAppStore() {
   };
 
   const toggleGradeActive = (gradeId: string) => {
-    if (currentUser?.role !== 'admin') return;
+    if (!isAuthorizedAdmin) return;
     const grade = db.grades.find((g) => g.id === gradeId);
     if (!grade) return;
     const year = db.academicYears.find((y) => y.id === grade.academicYearId);
@@ -772,7 +935,7 @@ export function useAppStore() {
     roomNumber: number;
     joinCode: string;
   }): ClassroomActionResult => {
-    if (currentUser?.role !== 'admin') {
+    if (!isAuthorizedAdmin) {
       return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้นที่สามารถเพิ่มห้องเรียนได้' };
     }
     const grade = db.grades.find((g) => g.id === params.gradeId);
@@ -822,7 +985,7 @@ export function useAppStore() {
 
     const roomName = `${grade.name}/${params.roomNumber}`;
     const newRoom: Classroom = {
-      id: `cls-${Date.now()}`,
+      id: crypto.randomUUID(),
       schoolId: db.school.id,
       academicYearId: params.academicYearId,
       gradeId: params.gradeId,
@@ -842,7 +1005,7 @@ export function useAppStore() {
     roomNumber: number;
     joinCode: string;
   }): ClassroomActionResult => {
-    if (currentUser?.role !== 'admin') {
+    if (!isAuthorizedAdmin) {
       return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้นที่สามารถแก้ไขห้องเรียนได้' };
     }
     const existing = db.classrooms.find((c) => c.id === params.classroomId);
@@ -914,7 +1077,7 @@ export function useAppStore() {
   };
 
   const toggleClassroomActive = (classroomId: string) => {
-    if (currentUser?.role !== 'admin') return;
+    if (!isAuthorizedAdmin) return;
     if (!db.classrooms.some((c) => c.id === classroomId)) return;
     setDb((prev) => ({
       ...prev,
@@ -927,10 +1090,18 @@ export function useAppStore() {
   const addTeacher = (
     fullName: string,
     assignedGradeIds: string[],
-    assignedClassroomIds: string[]
+    assignedClassroomIds: string[],
+    credentials?: { email: string; password: string },
   ) => {
-    if (currentUser?.role !== 'admin') return;
+    if (!isAuthorizedAdmin) return;
     if (!fullName.trim()) return;
+    if (repository.mode === 'supabase') {
+      if (!credentials) throw new Error('กรุณากรอกอีเมลและตั้งรหัสผ่านให้บัญชีครู');
+      return repository.createTeacherAccount({ fullName: fullName.trim(), ...credentials }).then(async () => {
+        const loaded = await repository.loadDatabaseAsync();
+        setDb({ ...loaded, users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id) });
+      });
+    }
     const validGrades = assignedGradeIds.filter((id) =>
       db.grades.some((g) => g.id === id && g.schoolId === db.school.id)
     );
@@ -942,8 +1113,8 @@ export function useAppStore() {
           validGrades.includes(c.gradeId)
       )
     );
-    const nowId = Date.now();
-    const profileId = `prof-tch-${nowId}`;
+    const nowId = crypto.randomUUID();
+    const profileId = nowId;
     setDb((prev) => ({
       ...prev,
       users: [
@@ -953,7 +1124,7 @@ export function useAppStore() {
       teachers: [
         ...prev.teachers,
         {
-          id: `tch-${nowId}`,
+          id: crypto.randomUUID(),
           profileId,
           schoolId: db.school.id,
           fullName: fullName.trim(),
@@ -970,7 +1141,7 @@ export function useAppStore() {
     assignedGradeIds: string[],
     assignedClassroomIds: string[]
   ) => {
-    if (currentUser?.role !== 'admin') return;
+    if (!isAuthorizedAdmin) return;
     if (!db.teachers.some((t) => t.id === teacherId)) return;
     const validGrades = assignedGradeIds.filter((id) =>
       db.grades.some(
@@ -1014,7 +1185,7 @@ export function useAppStore() {
     studentId: string,
     updates: { classroomId?: string; status?: StudentStatus; academicYearId?: string }
   ) => {
-    if (currentUser?.role !== 'admin') return;
+    if (!isAuthorizedAdmin) return;
     setDb((prev) => {
       const targetRoom = updates.classroomId
         ? prev.classrooms.find((c) => c.id === updates.classroomId)
@@ -1035,7 +1206,7 @@ export function useAppStore() {
           };
         } else {
           updatedEnrollments.push({
-            id: `enr-${targetRoom.academicYearId}-${studentId}`,
+            id: crypto.randomUUID(),
             studentId,
             schoolId: prev.school.id,
             academicYearId: targetRoom.academicYearId,
@@ -1076,18 +1247,40 @@ export function useAppStore() {
   };
 
   const applyRestoredDatabase = (restoredDb: AppDatabase): ActionResult => {
-    if (currentUser?.role !== 'admin') {
+    if (!isAuthorizedAdmin) {
       return { ok: false, error: 'เฉพาะผู้ดูแลระบบเท่านั้นที่สามารถ Restore ข้อมูลได้' };
     }
     if (restoredDb.school.id !== db.school.id) {
       return { ok: false, error: 'School ID ไม่ตรงกับสิทธิ์ผู้ดูแลระบบ' };
     }
-    setDb(restoredDb);
+    const restoredAdmins = restoredDb.users.filter(
+      (u) => u.role === 'admin' && u.schoolId === db.school.id
+    );
+    if (restoredAdmins.length > 1) {
+      return { ok: false, error: 'ไม่อนุญาตให้มีบัญชีผู้ดูแลระบบมากกว่า 1 บัญชี' };
+    }
+    if (
+      restoredAdmins.length === 1 &&
+      authoritativeAdmin &&
+      restoredAdmins[0].id !== authoritativeAdmin.id
+    ) {
+      return { ok: false, error: 'ไม่อนุญาตให้เปลี่ยนหรือแทนที่บัญชีผู้ดูแลระบบหลัก' };
+    }
+    const safeUsers =
+      restoredAdmins.length === 0 && authoritativeAdmin
+        ? [...restoredDb.users, authoritativeAdmin]
+        : sanitizeSingleAdminUsers(restoredDb.users, db.school.id);
+
+    setDb({
+      ...restoredDb,
+      users: safeUsers,
+    });
     return { ok: true };
   };
 
   const resetDemoData = () => {
-    if (currentUser?.role !== 'admin') return;
+    if (repository.mode === 'supabase') return;
+    if (!isAuthorizedAdmin) return;
     const fresh = repository.resetToSeed();
     setDb(fresh);
     setCurrentProfileId(null);
@@ -1096,11 +1289,17 @@ export function useAppStore() {
   return {
     repositoryMode: repository.mode,
     repositoryModeLabel: repository.modeLabel,
+    isRepositoryReady,
+    repositoryError,
     db,
     currentUser,
+    isAuthorizedAdmin,
     currentStudent,
     currentTeacher,
     loginAsProfile,
+    authenticateStudent,
+    authenticateStaff,
+    registerStudentRemote,
     registerAndLoginStudent,
     logout,
     getVisibleLessonsForStudent,

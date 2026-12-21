@@ -1,6 +1,17 @@
 node_modules/
 dist/
+# Local Excel database — private student data, never commit
+data/
 *.tsbuildinfo
 .env
 .env.*
 !.env.example
+
+# Agent tools & local IDE files
+.agents/
+.aider-desk/
+.autohand/
+.claude/
+.grok/
+.vscode/
+skills-lock.json

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   filterClassroomStudents,
+  getTeacherAssignmentForYear,
   searchGradesAndClassrooms,
 } from '../services/gradeClassroomService';
 import { AppDatabase, GradeCategory, GradeLevel, StudentRecord, UserRole } from '../types';
@@ -24,8 +25,12 @@ import { verifyPin } from '../utils/pinHash';
 interface RoleLoginViewProps {
   db: AppDatabase;
   modeLabel: string;
+  isSupabaseMode: boolean;
   currentAcademicYearId: string;
   onLoginProfile: (profileId: string) => void;
+  onAuthenticateStudent: (studentCode: string, pin: string) => Promise<void>;
+  onAuthenticateStaff: (email: string, password: string, role: 'teacher' | 'admin') => Promise<void>;
+  onRegisterStudentRemote: (params: { classroomId: string; joinCode: string; firstName: string; lastName: string; nickname?: string; studentCode: string; pin: string }) => Promise<void>;
   onRegisterStudent: (params: {
     classroomId: string;
     firstName: string;
@@ -48,8 +53,12 @@ const LOCKOUT_MS = 30_000;
 export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
   db,
   modeLabel,
+  isSupabaseMode,
   currentAcademicYearId,
   onLoginProfile,
+  onAuthenticateStudent,
+  onAuthenticateStaff,
+  onRegisterStudentRemote,
   onRegisterStudent,
 }) => {
   const [selectedRole, setSelectedRole] = useState<UserRole>('student');
@@ -85,8 +94,12 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
   const [lastName, setLastName] = useState('');
   const [nickname, setNickname] = useState('');
   const [newCode, setNewCode] = useState('');
+  const [newJoinCode, setNewJoinCode] = useState('');
   const [newPin, setNewPin] = useState('');
   const [error, setError] = useState('');
+  const [staffEmail, setStaffEmail] = useState('');
+  const [staffPassword, setStaffPassword] = useState('');
+  const [isAuthenticating, setIsAuthenticating] = useState(false);
 
   const activeClassrooms = db.classrooms.filter(
     (c) => c.isActive && c.academicYearId === currentAcademicYearId
@@ -237,7 +250,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
     setHighlightedIndex(-1);
   };
 
-  const handleStudentSubmit = (e: React.FormEvent) => {
+  const handleStudentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
@@ -247,6 +260,15 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
     }
 
     if (studentMode === 'existing') {
+      if (isSupabaseMode) {
+        if (!studentQuery.trim()) { setError('กรุณากรอกรหัสนักเรียน'); return; }
+        if (!pinInput.trim()) { setError('กรุณากรอกรหัส PIN'); return; }
+        setIsAuthenticating(true);
+        try { await onAuthenticateStudent(studentQuery.trim(), pinInput); }
+        catch (err) { setError(err instanceof Error ? err.message : 'เข้าสู่ระบบไม่สำเร็จ'); }
+        finally { setIsAuthenticating(false); }
+        return;
+      }
       if (classroomStudents.length === 0) {
         setError('ยังไม่มีรายชื่อนักเรียนในห้องนี้ กรุณาเลือก "ลงทะเบียนนักเรียนใหม่"');
         return;
@@ -254,6 +276,15 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
       const target = classroomStudents.find((s) => s.id === selectedStudentId);
       if (!target) {
         setError('กรุณาค้นหาและเลือกรายชื่อนักเรียนจากรายการแนะนำก่อนเข้าสู่ระบบ');
+        return;
+      }
+
+      if (isSupabaseMode) {
+        if (!pinInput.trim()) { setError('กรุณากรอกรหัส PIN'); return; }
+        setIsAuthenticating(true);
+        try { await onAuthenticateStudent(target.studentCode, pinInput); }
+        catch (err) { setError(err instanceof Error ? err.message : 'เข้าสู่ระบบไม่สำเร็จ'); }
+        finally { setIsAuthenticating(false); }
         return;
       }
 
@@ -294,18 +325,34 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
       setError('กรุณากรอกชื่อ นามสกุล รหัสนักเรียน และตั้ง PIN อย่างน้อย 4 หลัก');
       return;
     }
+    if (isSupabaseMode && !newJoinCode.trim()) {
+      setError('กรุณากรอกรหัสเข้าห้องเรียนที่ได้รับจากครู');
+      return;
+    }
 
-    onRegisterStudent({
-      classroomId: matchedClassroom.id,
-      firstName,
-      lastName,
-      nickname,
-      studentCode: newCode,
-      pin: newPin,
-    });
+    try {
+      const input = {
+        classroomId: matchedClassroom.id,
+        firstName,
+        lastName,
+        nickname,
+        studentCode: newCode,
+        pin: newPin,
+      };
+      if (isSupabaseMode) {
+        setIsAuthenticating(true);
+        await onRegisterStudentRemote({ ...input, joinCode: newJoinCode });
+      } else onRegisterStudent(input);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ไม่สามารถลงทะเบียนนักเรียนได้');
+    } finally {
+      setIsAuthenticating(false);
+    }
   };
 
-  const admins = db.users.filter((u) => u.role === 'admin');
+  const admins = db.users
+    .filter((u) => u.role === 'admin' && u.schoolId === db.school.id)
+    .slice(0, 1);
   const currentSchoolYear = db.academicYears.find((y) => y.id === currentAcademicYearId);
 
   return (
@@ -433,7 +480,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                       type="button"
                       onClick={handleClearClassroom}
                       aria-label="ล้างการเลือกห้องเรียน"
-                      className="absolute right-2.5 top-2.5 p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -621,7 +668,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                         }}
                         placeholder={
                           matchedClassroom
-                            ? 'พิมพ์รหัสนักเรียน (เช่น 67001) หรือชื่อ-นามสกุล'
+                            ? (isSupabaseMode ? 'กรอกรหัสนักเรียนของคุณ' : 'พิมพ์รหัสนักเรียน (เช่น 67001) หรือชื่อ-นามสกุล')
                             : 'เลือกห้องเรียนด้านบนก่อนค้นหารายชื่อ'
                         }
                         className={`w-full pl-10 pr-9 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-400 ${
@@ -635,14 +682,14 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                           type="button"
                           onClick={handleClearStudent}
                           aria-label="ล้างการค้นหา"
-                          className="absolute right-2.5 top-2.5 p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition"
                         >
                           <X className="w-4 h-4" />
                         </button>
                       )}
                     </div>
 
-                    {isDropdownOpen && !selectedStudent && matchedClassroom && (
+                    {isDropdownOpen && !selectedStudent && matchedClassroom && !isSupabaseMode && (
                       <div
                         id="student-search-listbox"
                         role="listbox"
@@ -722,15 +769,37 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                         type="button"
                         onClick={() => setShowPin((v) => !v)}
                         aria-label={showPin ? 'ซ่อนรหัส PIN' : 'แสดงรหัส PIN'}
-                        className="absolute right-2.5 top-2 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition"
                       >
                         {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
                     </div>
+                    {!isSupabaseMode && (
+                      <p className="mt-1.5 text-xs text-slate-500">
+                        โหมดทดลองในเครื่องนี้: นักเรียนใช้ PIN{' '}
+                        <span className="font-bold text-slate-700">1234</span> เพื่อทดสอบ
+                      </p>
+                    )}
                   </div>
                 </div>
               ) : (
                 <div className="space-y-3">
+                  {isSupabaseMode && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        รหัสเข้าห้องเรียนจากครู
+                      </label>
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        maxLength={128}
+                        value={newJoinCode}
+                        onChange={(e) => setNewJoinCode(e.target.value)}
+                        placeholder="กรอกรหัสที่ครูแจ้ง"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">ชื่อ</label>
@@ -800,7 +869,10 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
               )}
 
               {error && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium"
+                >
                   {error}
                 </div>
               )}
@@ -823,11 +895,27 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
 
           {selectedRole === 'teacher' && (
             <div className="space-y-3">
+              {isSupabaseMode ? (
+                <form className="space-y-3" onSubmit={async (event) => {
+                  event.preventDefault(); setError(''); setIsAuthenticating(true);
+                  try { await onAuthenticateStaff(staffEmail, staffPassword, 'teacher'); }
+                  catch (err) { setError(err instanceof Error ? err.message : 'เข้าสู่ระบบไม่สำเร็จ'); }
+                  finally { setIsAuthenticating(false); }
+                }}>
+                  <label className="block text-xs font-semibold text-slate-700">อีเมลครู</label>
+                  <input type="email" autoComplete="username" required value={staffEmail} onChange={(e) => setStaffEmail(e.target.value)} className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" />
+                  <label className="block text-xs font-semibold text-slate-700">รหัสผ่าน</label>
+                  <input type="password" autoComplete="current-password" required value={staffPassword} onChange={(e) => setStaffPassword(e.target.value)} className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" />
+                  {error && <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">{error}</div>}
+                  <button disabled={isAuthenticating} className="w-full py-3 rounded-xl bg-blue-700 disabled:opacity-50 text-white font-semibold">{isAuthenticating ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบครู'}</button>
+                </form>
+              ) : <>
               <p className="text-xs font-medium text-slate-600">
                 เลือกบัญชีคุณครู (ระบบจำกัดสิทธิ์เฉพาะระดับชั้นและห้องเรียนที่ได้รับมอบหมาย):
               </p>
               {db.teachers.map((t) => {
-                const gradeNames = t.assignedGradeIds
+                const yearAssign = getTeacherAssignmentForYear(t, currentAcademicYearId);
+                const gradeNames = yearAssign.assignedGradeIds
                   .map((gid) => db.grades.find((g) => g.id === gid)?.name)
                   .filter(Boolean)
                   .join(', ');
@@ -844,7 +932,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                       <div>
                         <div className="font-semibold text-slate-900 text-sm">{t.fullName}</div>
                         <div className="text-xs text-slate-500 mt-0.5">
-                          ระดับชั้น: {gradeNames || '-'} • {t.assignedClassroomIds.length} ห้อง
+                          ระดับชั้น: {gradeNames || '-'} • {yearAssign.assignedClassroomIds.length} ห้อง
                         </div>
                       </div>
                     </div>
@@ -852,34 +940,61 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                   </button>
                 );
               })}
+              </>}
             </div>
           )}
 
           {selectedRole === 'admin' && (
             <div className="space-y-3">
               <p className="text-xs font-medium text-slate-600">
-                เข้าสู่ระบบผู้ดูแลโรงเรียนเพื่อจัดการโครงสร้างชั้นเรียนและสิทธิ์ครู:
+                เข้าสู่ระบบผู้ดูแลโรงเรียนเพื่อจัดการโครงสร้างชั้นเรียนและสิทธิ์ครู (จำกัดผู้ดูแลระบบ 1 บัญชีหลัก):
               </p>
-              {admins.map((a) => (
-                <button
-                  key={a.id}
-                  onClick={() => onLoginProfile(a.id)}
-                  className="w-full p-4 rounded-2xl border border-slate-200 hover:border-slate-900 hover:bg-slate-50 flex items-center justify-between transition text-left"
+              {isSupabaseMode ? (
+                <form className="space-y-3" onSubmit={async (event) => {
+                  event.preventDefault(); setError(''); setIsAuthenticating(true);
+                  try { await onAuthenticateStaff(staffEmail, staffPassword, 'admin'); }
+                  catch (err) { setError(err instanceof Error ? err.message : 'เข้าสู่ระบบไม่สำเร็จ'); }
+                  finally { setIsAuthenticating(false); }
+                }}>
+                  <label className="block text-xs font-semibold text-slate-700">อีเมลผู้ดูแลระบบ</label>
+                  <input type="email" autoComplete="username" required value={staffEmail} onChange={(e) => setStaffEmail(e.target.value)} className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" />
+                  <label className="block text-xs font-semibold text-slate-700">รหัสผ่าน</label>
+                  <input type="password" autoComplete="current-password" required value={staffPassword} onChange={(e) => setStaffPassword(e.target.value)} className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" />
+                  {error && <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">{error}</div>}
+                  <button disabled={isAuthenticating} className="w-full py-3 rounded-xl bg-blue-700 disabled:opacity-50 text-white font-semibold">{isAuthenticating ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบผู้ดูแล'}</button>
+                </form>
+              ) : admins.length === 0 ? (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center justify-center">
-                      <ShieldCheck className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="font-semibold text-slate-900 text-sm">{a.fullName}</div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        จัดการปีการศึกษา ระดับชั้น ห้องเรียน บทเรียน และบัญชีผู้ใช้
+                  ไม่พบบัญชีผู้ดูแลระบบหลักสำหรับโรงเรียนนี้
+                </div>
+              ) : (
+                admins.map((a) => (
+                  <button
+                    key={a.id}
+                    onClick={() => onLoginProfile(a.id)}
+                    className="w-full p-4 rounded-2xl border border-slate-200 hover:border-slate-900 hover:bg-slate-50 flex items-center justify-between transition text-left"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center justify-center">
+                        <ShieldCheck className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="font-semibold text-slate-900 text-sm">{a.fullName}</div>
+                        <div className="text-xs text-slate-500 mt-0.5">
+                          จัดการปีการศึกษา ระดับชั้น ห้องเรียน บทเรียน และบัญชีผู้ใช้
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <ArrowRight className="w-4 h-4 text-slate-400" />
-                </button>
-              ))}
+                    <ArrowRight className="w-4 h-4 text-slate-400" />
+                  </button>
+                ))
+              )}
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                หมายเหตุความปลอดภัย: ระบบไม่อนุญาตให้สมัครผู้ดูแลระบบใหม่จากหน้าสาธารณะ ในโหมดใช้งานจริง (Supabase) ต้องยืนยันตัวตนผ่าน Supabase Auth และ RLS
+              </p>
             </div>
           )}
         </div>

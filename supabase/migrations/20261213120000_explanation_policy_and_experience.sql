@@ -30,7 +30,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
     sa.raw_answer,
     sa.is_correct,
     sa.earned_points,
-    case when l.explanation_policy = 'hidden' then null else q.correct_answer end as correct_answer,
+    case when l.explanation_policy in ('answer_only', 'answer_and_explanation') then q.correct_answer else null end as correct_answer,
     case when l.explanation_policy = 'answer_and_explanation' then q.explanation else null end as explanation
   from public.quiz_attempts qa
   join public.lessons l on l.id = qa.lesson_id
@@ -38,5 +38,8 @@ language sql stable security definer set search_path = public, pg_temp as $$
   left join public.student_answers sa on sa.attempt_id = qa.id and sa.question_id = q.id
   join public.students s on s.id = qa.student_id
   where qa.id = p_attempt_id
-    and s.profile_id = current_profile_id();
+    and qa.status = 'submitted'
+    and current_profile_role() = 'student'
+    and s.profile_id = current_profile_id()
+    and s.status = 'active';
 $$;

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -8,8 +8,13 @@ import {
   ChevronUp,
   Copy,
   Edit3,
+  Eye,
+  EyeOff,
+  FileQuestion,
+  GraduationCap,
   PlusCircle,
   Search,
+  Sparkles,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -25,6 +30,18 @@ import {
   TeacherRecord,
 } from '../types';
 import { AppShell } from './AppShell';
+import {
+  AlertBanner,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  EmptyState,
+  Modal,
+} from './ui';
 
 interface TeacherViewProps {
   db: AppDatabase;
@@ -63,6 +80,15 @@ interface TeacherViewProps {
 
 type TeacherTab = 'scores' | 'lessons' | 'create';
 
+interface QuestionValidationErrors {
+  lesson?: string;
+  questionText?: string;
+  options?: string;
+  correctAnswer?: string;
+  tolerance?: string;
+  points?: string;
+}
+
 export const TeacherView: React.FC<TeacherViewProps> = ({
   db,
   teacher,
@@ -79,6 +105,13 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
   const [tab, setTab] = useState<TeacherTab>('scores');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [exerciseFeedback, setExerciseFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+
+  const questionEditorRef = useRef<HTMLFormElement | null>(null);
+  const questionTextInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const teacherYears = db.academicYears.filter((y) => {
     const a = getTeacherAssignmentForYear(teacher, y.id);
@@ -128,12 +161,13 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
 
   const classroomsInSelectedGrade = assignedClassrooms.filter((c) => c.gradeId === lesGradeId);
 
-  // Add Exercise state (only lessons in teacher's assigned grades & selected academic year)
+  // Scoped lessons (only lessons in teacher's assigned grades & selected academic year)
   const scopedLessons = db.lessons.filter(
     (l) =>
       l.academicYearId === activeYear?.id &&
       yearAssignment.assignedGradeIds.includes(l.gradeId)
   );
+
   const [targetLessonId, setTargetLessonId] = useState(scopedLessons[0]?.id ?? '');
   const [qType, setQType] = useState<QuestionType>('numeric');
   const [qText, setQText] = useState('');
@@ -144,6 +178,8 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
   const [qExplain, setQExplain] = useState('');
   const [editingExerciseId, setEditingExerciseId] = useState<string | null>(null);
   const [isSavingExercise, setIsSavingExercise] = useState(false);
+  const [showLivePreview, setShowLivePreview] = useState(true);
+  const [hasSubmittedQuestion, setHasSubmittedQuestion] = useState(false);
   const [expandedLessonId, setExpandedLessonId] = useState<string | null>(
     scopedLessons[0]?.id ?? null
   );
@@ -151,6 +187,56 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     lessonId: string;
     exercise: Exercise;
   } | null>(null);
+
+  const effectiveTargetLessonId = scopedLessons.some((l) => l.id === targetLessonId)
+    ? targetLessonId
+    : scopedLessons[0]?.id ?? '';
+
+  const parsedOptions = useMemo(
+    () =>
+      qOptions
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [qOptions]
+  );
+
+  const questionErrors = useMemo<QuestionValidationErrors>(() => {
+    const errs: QuestionValidationErrors = {};
+    if (!effectiveTargetLessonId) {
+      errs.lesson = 'กรุณาเลือกบทเรียนเป้าหมาย (หรือสร้างบทเรียนก่อน)';
+    }
+    if (!qText.trim()) {
+      errs.questionText = 'กรุณากรอกข้อความคำถาม';
+    }
+    if (qType === 'multiple_choice') {
+      if (parsedOptions.length < 2) {
+        errs.options = 'กรุณาระบุตัวเลือกอย่างน้อย 2 ตัวเลือก (คั่นด้วยลูกน้ำ ,)';
+      }
+      if (!qCorrect.trim()) {
+        errs.correctAnswer = 'กรุณาระบุหรือคลิกเลือกคำตอบที่ถูกต้อง';
+      } else if (parsedOptions.length >= 2 && !parsedOptions.includes(qCorrect.trim())) {
+        errs.correctAnswer = 'เฉลยต้องตรงกับหนึ่งในตัวเลือกที่ระบุไว้';
+      }
+    } else {
+      if (!qCorrect.trim()) {
+        errs.correctAnswer = 'กรุณากรอกคำตอบที่ถูกต้อง (ตัวเลข)';
+      } else if (Number.isNaN(Number(qCorrect.trim()))) {
+        errs.correctAnswer = 'คำตอบแบบกรอกตัวเลขต้องเป็นค่าตัวเลขที่ถูกต้อง';
+      }
+      const tolNum = Number(qTolerance);
+      if (qTolerance.trim() !== '' && (Number.isNaN(tolNum) || tolNum < 0)) {
+        errs.tolerance = 'ค่าคลาดเคลื่อนต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป';
+      }
+    }
+    const ptsNum = Number(qPoints);
+    if (!qPoints.trim() || Number.isNaN(ptsNum) || ptsNum < 1) {
+      errs.points = 'คะแนนต้องเป็นตัวเลขอย่างน้อย 1 คะแนน';
+    }
+    return errs;
+  }, [effectiveTargetLessonId, qText, qType, parsedOptions, qCorrect, qTolerance, qPoints]);
+
+  const isQuestionValid = Object.keys(questionErrors).length === 0;
 
   const students = db.students
     .filter((s) => {
@@ -176,6 +262,18 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     setTimeout(() => setCopiedCode(null), 1500);
   };
 
+  const focusQuestionEditor = (lessonId?: string) => {
+    setTab('lessons');
+    if (lessonId) {
+      setTargetLessonId(lessonId);
+      setExpandedLessonId(lessonId);
+    }
+    setTimeout(() => {
+      questionEditorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      questionTextInputRef.current?.focus({ preventScroll: true });
+    }, 60);
+  };
+
   const handleCreateLesson = (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
@@ -185,6 +283,10 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     }
     if (!lesTitle.trim()) {
       setFeedback({ type: 'err', text: 'กรุณากรอกชื่อบทเรียน' });
+      return;
+    }
+    if (!publishAllInGrade && targetClassroomIds.length === 0) {
+      setFeedback({ type: 'err', text: 'กรุณาเลือกห้องเรียนเป้าหมายอย่างน้อย 1 ห้อง' });
       return;
     }
 
@@ -209,12 +311,15 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       return;
     }
 
-    if (res.data) setTargetLessonId(res.data.id);
+    if (res.data) {
+      setTargetLessonId(res.data.id);
+      setExpandedLessonId(res.data.id);
+    }
     setLesTitle('');
     setLesDesc('');
     setLesContent('');
     setTargetClassroomIds([]);
-    setFeedback({ type: 'ok', text: 'สร้างบทเรียนเรียบร้อยแล้ว!' });
+    setFeedback({ type: 'ok', text: 'สร้างบทเรียนเรียบร้อยแล้ว! สามารถเพิ่มคำถามต่อได้ทันที' });
     setTab('lessons');
   };
 
@@ -227,10 +332,13 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     setQTolerance('0');
     setQPoints('10');
     setQExplain('');
+    setHasSubmittedQuestion(false);
   };
 
   const startEditExercise = (lessonId: string, ex: Exercise) => {
     setFeedback(null);
+    setExerciseFeedback(null);
+    setHasSubmittedQuestion(false);
     setTargetLessonId(lessonId);
     setEditingExerciseId(ex.id);
     setQType(ex.type);
@@ -244,6 +352,9 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     setQTolerance(String(ex.tolerance ?? 0));
     setQPoints(String(ex.points));
     setQExplain(ex.explanation);
+    setTimeout(() => {
+      questionEditorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
   };
 
   const lessonHasSubmittedHistory = (lessonId: string) =>
@@ -254,8 +365,14 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     e.preventDefault();
     if (isSavingExercise) return;
     setFeedback(null);
-    if (!targetLessonId || !qText.trim() || !qCorrect.trim()) {
-      setFeedback({ type: 'err', text: 'กรุณากรอกคำถามและเฉลยให้ครบถ้วน' });
+    setExerciseFeedback(null);
+    setHasSubmittedQuestion(true);
+
+    if (!isQuestionValid || !effectiveTargetLessonId) {
+      setExerciseFeedback({
+        type: 'err',
+        text: 'ข้อมูลคำถามยังไม่ครบถ้วนหรือมีข้อผิดพลาด กรุณาตรวจสอบช่องที่มีข้อความสีแดง',
+      });
       return;
     }
 
@@ -263,13 +380,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     const payload: Omit<Exercise, 'id' | 'lessonId'> = {
       type: qType,
       questionText: qText.trim(),
-      options:
-        qType === 'multiple_choice'
-          ? qOptions
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean)
-          : undefined,
+      options: qType === 'multiple_choice' ? parsedOptions : undefined,
       correctAnswer: qCorrect.trim(),
       tolerance: qType === 'numeric' ? Number(qTolerance) || 0 : undefined,
       points: Number(qPoints) || 10,
@@ -277,25 +388,28 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     };
 
     const res = editingExerciseId
-      ? onUpdateExercise(targetLessonId, editingExerciseId, payload)
-      : onAddExercise(targetLessonId, payload);
+      ? onUpdateExercise(effectiveTargetLessonId, editingExerciseId, payload)
+      : onAddExercise(effectiveTargetLessonId, payload);
     setIsSavingExercise(false);
 
     if (!res.ok) {
-      setFeedback({ type: 'err', text: res.error ?? 'ไม่สามารถบันทึกคำถามได้' });
+      setExerciseFeedback({ type: 'err', text: res.error ?? 'ไม่สามารถบันทึกคำถามได้' });
       return;
     }
 
     const wasEdit = Boolean(editingExerciseId);
-    setExpandedLessonId(targetLessonId);
+    setExpandedLessonId(effectiveTargetLessonId);
     resetExerciseForm();
-    setFeedback({
-      type: 'ok',
-      text: wasEdit ? 'บันทึกการแก้ไขคำถามเรียบร้อยแล้ว!' : 'เพิ่มคำถามเข้าบทเรียนแล้ว!',
-    });
+    const successText = wasEdit
+      ? 'บันทึกการแก้ไขคำถามเรียบร้อยแล้ว!'
+      : 'เพิ่มคำถามเข้าบทเรียนเรียบร้อยแล้ว!';
+    setExerciseFeedback({ type: 'ok', text: successText });
+    setFeedback({ type: 'ok', text: successText });
   };
 
   const assignedGradeNames = assignedGrades.map((g) => g.name).join(', ') || '-';
+  const totalExercisesCount = scopedLessons.reduce((sum, l) => sum + l.exercises.length, 0);
+  const selectedLessonForEditor = scopedLessons.find((l) => l.id === effectiveTargetLessonId);
 
   return (
     <AppShell
@@ -318,6 +432,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       headerRight={
         teacherYears.length > 0 ? (
           <select
+            aria-label="เลือกปีการศึกษา"
             value={activeYear?.id ?? ''}
             onChange={(e) => {
               const nextYearId = e.target.value;
@@ -325,8 +440,16 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
               const nextAssign = getTeacherAssignmentForYear(teacher, nextYearId);
               setSelectedClassroomId(nextAssign.assignedClassroomIds[0] ?? '');
               setLesGradeId(nextAssign.assignedGradeIds[0] ?? '');
+              const nextLessons = db.lessons.filter(
+                (l) =>
+                  l.academicYearId === nextYearId &&
+                  nextAssign.assignedGradeIds.includes(l.gradeId)
+              );
+              setTargetLessonId(nextLessons[0]?.id ?? '');
+              setExpandedLessonId(nextLessons[0]?.id ?? null);
+              resetExerciseForm();
             }}
-            className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800"
+            className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800"
           >
             {teacherYears.map((y) => (
               <option key={y.id} value={y.id}>
@@ -337,62 +460,161 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
         ) : undefined
       }
     >
+      {/* Teacher Dashboard Header */}
+      <Card className="mb-5" padding="md">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="primary" size="md" dot>
+                ปีการศึกษา {activeYear?.yearLabel ?? '-'}
+              </Badge>
+              <Badge variant="neutral" size="md">
+                <GraduationCap className="w-3.5 h-3.5" />
+                ระดับชั้น: {assignedGradeNames}
+              </Badge>
+            </div>
+            <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+              แดชบอร์ดครูผู้สอน — {teacher.fullName}
+            </h1>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+              <span className="font-medium text-slate-500">ห้องเรียนที่รับผิดชอบ:</span>
+              {assignedClassrooms.length === 0 ? (
+                <span className="text-amber-700 font-medium">ยังไม่ได้รับมอบหมายห้องเรียน</span>
+              ) : (
+                assignedClassrooms.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => handleCopyCode(c.joinCode)}
+                    title="คลิกเพื่อคัดลอกรหัสเข้าห้อง"
+                    className="inline-flex items-center gap-1.5 min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-mono text-xs transition-colors"
+                  >
+                    <span>
+                      {c.roomName} ({c.joinCode})
+                    </span>
+                    {copiedCode === c.joinCode ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5 text-slate-400" />
+                    )}
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* Fast Navigation Bar */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              variant={tab === 'scores' ? 'primary' : 'outline'}
+              size="sm"
+              leftIcon={<Users className="w-4 h-4" />}
+              onClick={() => {
+                setTab('scores');
+                setFeedback(null);
+              }}
+            >
+              คะแนน & นักเรียน
+            </Button>
+            <Button
+              variant={tab === 'lessons' ? 'primary' : 'outline'}
+              size="sm"
+              leftIcon={<BookOpen className="w-4 h-4" />}
+              onClick={() => {
+                setTab('lessons');
+                setFeedback(null);
+              }}
+            >
+              บทเรียน ({scopedLessons.length})
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<FileQuestion className="w-4 h-4" />}
+              onClick={() => {
+                setFeedback(null);
+                focusQuestionEditor();
+              }}
+            >
+              สร้าง/แก้ไขคำถาม
+            </Button>
+            <Button
+              variant={tab === 'create' ? 'primary' : 'outline'}
+              size="sm"
+              leftIcon={<PlusCircle className="w-4 h-4" />}
+              onClick={() => {
+                setTab('create');
+                setFeedback(null);
+              }}
+            >
+              สร้างบทเรียนใหม่
+            </Button>
+          </div>
+        </div>
+      </Card>
+
       {feedback && (
-        <div
-          className={`mb-4 p-3.5 rounded-xl border text-xs font-semibold ${
-            feedback.type === 'ok'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-rose-50 border-rose-200 text-rose-800'
-          }`}
-        >
-          {feedback.text}
+        <div className="mb-4">
+          <AlertBanner
+            variant={feedback.type === 'ok' ? 'success' : 'error'}
+            title={feedback.text}
+            onClose={() => setFeedback(null)}
+          />
         </div>
       )}
 
       {/* Summary Stats */}
-      <div className="grid grid-cols-3 gap-3 mb-5">
-        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs">
-          <div className="text-xs text-slate-500">ระดับชั้นที่รับผิดชอบ</div>
-          <div className="text-lg font-bold text-slate-900 mt-0.5">{assignedGradeNames}</div>
-        </div>
-        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs">
-          <div className="text-xs text-slate-500">ห้องเรียนที่ดูแล</div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+        <Card padding="sm">
+          <div className="text-xs font-medium text-slate-500">ระดับชั้นที่รับผิดชอบ</div>
+          <div className="text-lg font-bold text-slate-900 mt-0.5 truncate">
+            {assignedGradeNames}
+          </div>
+        </Card>
+        <Card padding="sm">
+          <div className="text-xs font-medium text-slate-500">ห้องเรียนที่ดูแล</div>
           <div className="text-lg font-bold text-slate-900 font-mono mt-0.5">
             {assignedClassrooms.length} ห้อง
           </div>
-        </div>
-        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs">
-          <div className="text-xs text-slate-500">บทเรียนในสิทธิ์ของคุณ</div>
+        </Card>
+        <Card padding="sm">
+          <div className="text-xs font-medium text-slate-500">บทเรียน / คำถามในสิทธิ์</div>
           <div className="text-lg font-bold text-blue-700 font-mono mt-0.5">
-            {scopedLessons.length} บท
+            {scopedLessons.length} บท • {totalExercisesCount} ข้อ
           </div>
-        </div>
+        </Card>
       </div>
 
       {tab === 'scores' && (
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <Card padding="md" className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <Users className="w-5 h-5 text-blue-700" />
-              <h2 className="text-base font-bold text-slate-900">
-                รายชื่อนักเรียนและผลคะแนน (เฉพาะห้องที่ได้รับมอบหมาย)
-              </h2>
+              <Users className="w-5 h-5 text-blue-700 shrink-0" />
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  รายชื่อนักเรียนและผลคะแนน
+                </h2>
+                <p className="text-xs text-slate-500">
+                  แสดงเฉพาะห้องเรียนที่ได้รับมอบหมายในปีการศึกษา {activeYear?.yearLabel ?? '-'}
+                </p>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+            <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+              <div className="relative flex-1 sm:w-56">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="ค้นหาชื่อ หรือ รหัส..."
-                  className="pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
               <select
+                aria-label="กรองตามห้องเรียน"
                 value={selectedClassroomId}
                 onChange={(e) => setSelectedClassroomId(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
               >
                 {assignedClassrooms.length === 0 ? (
                   <option value="">ยังไม่ได้รับมอบหมายห้องเรียน</option>
@@ -407,32 +629,14 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
             </div>
           </div>
 
-          {assignedClassrooms.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {assignedClassrooms.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => handleCopyCode(c.joinCode)}
-                  className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-mono"
-                >
-                  {c.roomName}: {c.joinCode}
-                  {copiedCode === c.joinCode ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5 text-slate-400" />
-                  )}
-                </button>
-              ))}
-            </div>
-          )}
-
           {/* Mobile Card List */}
           <div className="md:hidden space-y-2.5">
             {students.length === 0 ? (
-              <div className="px-4 py-6 text-center text-sm text-slate-500 bg-slate-50 rounded-xl">
-                ไม่พบข้อมูลนักเรียนในห้องที่เลือก
-              </div>
+              <EmptyState
+                icon={<Users className="w-6 h-6" />}
+                title="ไม่พบข้อมูลนักเรียนในห้องที่เลือก"
+                description="ลองเปลี่ยนห้องเรียนหรือล้างคำค้นหา"
+              />
             ) : (
               students.map((stu) => {
                 const doneCount = db.scores.filter((sc) => sc.studentId === stu.id).length;
@@ -444,17 +648,14 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-mono text-xs text-slate-500">{stu.studentCode}</span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                            stu.status === 'active'
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-amber-50 text-amber-700'
-                          }`}
+                        <Badge
+                          variant={stu.status === 'active' ? 'success' : 'warning'}
+                          size="sm"
                         >
-                          {stu.status}
-                        </span>
+                          {stu.status === 'active' ? 'ใช้งาน' : 'ระงับชั่วคราว'}
+                        </Badge>
                       </div>
-                      <p className="font-semibold text-slate-900 truncate mt-0.5">
+                      <p className="font-semibold text-slate-900 truncate mt-1">
                         {stu.firstName} {stu.lastName}
                       </p>
                       <p className="text-xs text-slate-500 mt-0.5">ทำแล้ว {doneCount} บทเรียน</p>
@@ -486,15 +687,19 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {students.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
-                      ไม่พบข้อมูลนักเรียนในห้องที่เลือก
+                    <td colSpan={5} className="px-4 py-6">
+                      <EmptyState
+                        icon={<Users className="w-6 h-6" />}
+                        title="ไม่พบข้อมูลนักเรียนในห้องที่เลือก"
+                        description="ลองเปลี่ยนห้องเรียนหรือล้างคำค้นหา"
+                      />
                     </td>
                   </tr>
                 ) : (
                   students.map((stu) => {
                     const doneCount = db.scores.filter((sc) => sc.studentId === stu.id).length;
                     return (
-                      <tr key={stu.id}>
+                      <tr key={stu.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="px-4 py-3 font-mono text-xs text-slate-500">
                           {stu.studentCode}
                         </td>
@@ -502,15 +707,12 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                           {stu.firstName} {stu.lastName}
                         </td>
                         <td className="px-4 py-3 text-xs">
-                          <span
-                            className={`px-2 py-0.5 rounded-full font-semibold ${
-                              stu.status === 'active'
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-amber-50 text-amber-700'
-                            }`}
+                          <Badge
+                            variant={stu.status === 'active' ? 'success' : 'warning'}
+                            size="sm"
                           >
-                            {stu.status}
-                          </span>
+                            {stu.status === 'active' ? 'ใช้งาน' : 'ระงับชั่วคราว'}
+                          </Badge>
                         </td>
                         <td className="px-4 py-3 text-slate-600">{doneCount} บท</td>
                         <td className="px-4 py-3 text-right font-bold text-blue-700 font-mono">
@@ -523,18 +725,36 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
               </tbody>
             </table>
           </div>
-        </div>
+        </Card>
       )}
 
       {tab === 'lessons' && (
-        <div className="grid lg:grid-cols-12 gap-5">
+        <div className="grid lg:grid-cols-12 gap-5 items-start">
           {/* Scoped Lessons List */}
-          <div className="lg:col-span-7 bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-3">
-            <h3 className="text-base font-bold text-slate-900">
-              บทเรียนในระดับชั้นที่ดูแล ({scopedLessons.length} บท)
-            </h3>
+          <Card padding="md" className="lg:col-span-7 space-y-3">
+            <CardHeader className="mb-1">
+              <CardTitle>บทเรียนในระดับชั้นที่ดูแล ({scopedLessons.length} บท)</CardTitle>
+              <CardDescription>
+                จัดการสถานะบทเรียน นโยบายการแสดงเฉลย และคำถามในแต่ละบท
+              </CardDescription>
+            </CardHeader>
+
             {scopedLessons.length === 0 ? (
-              <p className="text-xs text-slate-500">ยังไม่มีบทเรียน กดเมนู "สร้างบทเรียนใหม่" ได้เลย</p>
+              <EmptyState
+                icon={<BookOpen className="w-6 h-6" />}
+                title="ยังไม่มีบทเรียนในปีการศึกษานี้"
+                description="เริ่มต้นสร้างบทเรียนแรกสำหรับระดับชั้นที่คุณรับผิดชอบ"
+                action={
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    leftIcon={<PlusCircle className="w-4 h-4" />}
+                    onClick={() => setTab('create')}
+                  >
+                    สร้างบทเรียนใหม่
+                  </Button>
+                }
+              />
             ) : (
               <div className="divide-y divide-slate-100">
                 {scopedLessons.map((les) => {
@@ -546,20 +766,28 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                         .join(', ') || '-';
                   const isExpanded = expandedLessonId === les.id;
                   return (
-                    <div key={les.id} className="py-3.5 space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-xs font-semibold text-blue-700">
-                            {les.gradeLabel} • บทที่ {les.chapterNumber} • {les.subject}
+                    <div key={les.id} className="py-4 first:pt-1 last:pb-1 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-blue-700">
+                            <span>{les.gradeLabel}</span>
+                            <span>•</span>
+                            <span>บทที่ {les.chapterNumber}</span>
+                            <span>•</span>
+                            <span>{les.subject}</span>
                           </div>
-                          <div className="text-sm font-bold text-slate-900">{les.title}</div>
+                          <div className="text-sm font-bold text-slate-900 mt-0.5 break-words">
+                            {les.title}
+                          </div>
                           <div className="text-xs text-slate-500 mt-0.5">
-                            ห้องเป้าหมาย: <span className="font-medium text-slate-700">{targetLabel}</span> •{' '}
+                            ห้องเป้าหมาย:{' '}
+                            <span className="font-medium text-slate-700">{targetLabel}</span> •{' '}
                             {les.exercises.length} ข้อ
                           </div>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
                           <select
+                            aria-label={`นโยบายเฉลย ${les.title}`}
                             value={les.explanationPolicy}
                             onChange={(e) =>
                               onUpdateLessonExplanationPolicy(
@@ -567,18 +795,19 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                                 e.target.value as ExplanationPolicy
                               )
                             }
-                            className="px-2 py-1 rounded-lg border border-slate-200 text-xs bg-white font-semibold"
+                            className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white font-semibold text-slate-700"
                           >
                             <option value="answer_and_explanation">เฉลย + คำอธิบาย</option>
                             <option value="answer_only">เฉพาะเฉลย</option>
                             <option value="hidden">ซ่อนเฉลย</option>
                           </select>
                           <select
+                            aria-label={`สถานะบทเรียน ${les.title}`}
                             value={les.status}
                             onChange={(e) =>
                               onUpdateLessonStatus(les.id, e.target.value as LessonStatus)
                             }
-                            className="px-2 py-1 rounded-lg border border-slate-200 text-xs bg-white font-semibold"
+                            className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white font-semibold text-slate-700"
                           >
                             <option value="published">เผยแพร่</option>
                             <option value="draft">ฉบับร่าง</option>
@@ -587,63 +816,75 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                         </div>
                       </div>
 
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedLessonId(isExpanded ? null : les.id)
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setExpandedLessonId(isExpanded ? null : les.id)}
+                          leftIcon={
+                            isExpanded ? (
+                              <ChevronUp className="w-4 h-4" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4" />
+                            )
                           }
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:text-indigo-900"
                         >
-                          {isExpanded ? (
-                            <>
-                              <ChevronUp className="w-3.5 h-3.5" /> ซ่อนรายการคำถาม
-                            </>
-                          ) : (
-                            <>
-                              <ChevronDown className="w-3.5 h-3.5" /> จัดการคำถาม ({les.exercises.length} ข้อ)
-                            </>
-                          )}
-                        </button>
+                          {isExpanded
+                            ? 'ซ่อนรายการคำถาม'
+                            : `จัดการคำถาม (${les.exercises.length} ข้อ)`}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          leftIcon={<PlusCircle className="w-3.5 h-3.5" />}
+                          onClick={() => {
+                            resetExerciseForm();
+                            focusQuestionEditor(les.id);
+                          }}
+                        >
+                          เพิ่มคำถามในบทนี้
+                        </Button>
                       </div>
 
                       {isExpanded && (
-                        <div className="space-y-2 pl-2 border-l-2 border-slate-200">
+                        <div className="space-y-2.5 pl-3 border-l-2 border-slate-200">
                           {les.exercises.length === 0 ? (
-                            <p className="text-xs text-slate-400 py-1">
-                              ยังไม่มีคำถามในบทเรียนนี้
+                            <p className="text-xs text-slate-500 py-2">
+                              ยังไม่มีคำถามในบทเรียนนี้ กดปุ่ม &quot;เพิ่มคำถามในบทนี้&quot; เพื่อสร้างข้อสอบ
                             </p>
                           ) : (
                             les.exercises.map((ex, idx) => (
                               <div
                                 key={ex.id}
-                                className={`p-3 rounded-xl border text-xs space-y-1.5 ${
+                                className={`p-3 rounded-xl border text-xs space-y-2 ${
                                   editingExerciseId === ex.id
                                     ? 'border-blue-400 bg-blue-50/50'
                                     : 'border-slate-200 bg-slate-50/70'
                                 }`}
                               >
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="font-semibold text-slate-900">
+                                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                                  <div className="font-semibold text-slate-900 break-words">
                                     ข้อ {idx + 1}: {ex.questionText}
                                   </div>
-                                  <div className="flex items-center gap-1 shrink-0">
-                                    <button
-                                      type="button"
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      leftIcon={<Edit3 className="w-3.5 h-3.5" />}
                                       onClick={() => startEditExercise(les.id, ex)}
-                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold"
                                     >
-                                      <Edit3 className="w-3 h-3" /> แก้ไข
-                                    </button>
-                                    <button
-                                      type="button"
+                                      แก้ไข
+                                    </Button>
+                                    <Button
+                                      variant="danger"
+                                      size="sm"
+                                      leftIcon={<Trash2 className="w-3.5 h-3.5" />}
                                       onClick={() =>
                                         setPendingDeleteExercise({ lessonId: les.id, exercise: ex })
                                       }
-                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold"
                                     >
-                                      <Trash2 className="w-3 h-3" /> ลบ
-                                    </button>
+                                      ลบ
+                                    </Button>
                                   </div>
                                 </div>
                                 <div className="text-[11px] text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
@@ -664,7 +905,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                                     ตัวเลือก: {ex.options.join(' | ')}
                                   </div>
                                 )}
-                                <div className="text-[11px] text-slate-600 whitespace-pre-line leading-relaxed bg-white/70 p-2 rounded-lg border border-slate-200/70">
+                                <div className="text-[11px] text-slate-600 whitespace-pre-line leading-relaxed bg-white/80 p-2.5 rounded-lg border border-slate-200/70">
                                   <span className="font-semibold text-slate-700">คำอธิบาย:</span>{' '}
                                   {ex.explanation || '-'}
                                 </div>
@@ -678,372 +919,621 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                 })}
               </div>
             )}
-          </div>
+          </Card>
 
-          {/* Create / Edit Exercise Form */}
+          {/* Upgraded Create / Edit Exercise Form */}
           <form
+            ref={questionEditorRef}
             onSubmit={handleSaveExercise}
-            className="lg:col-span-5 bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-3 h-fit sticky top-20"
+            noValidate
+            className="lg:col-span-5 bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-4 lg:sticky lg:top-20"
           >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
                 {editingExerciseId ? (
-                  <>
-                    <Edit3 className="w-5 h-5 text-blue-700" /> แก้ไขคำถาม
-                  </>
+                  <Edit3 className="w-5 h-5 text-blue-700 shrink-0" />
                 ) : (
-                  <>
-                    <PlusCircle className="w-5 h-5 text-emerald-700" /> เพิ่มคำถามเข้าบทเรียน
-                  </>
+                  <PlusCircle className="w-5 h-5 text-emerald-700 shrink-0" />
                 )}
-              </h2>
-              {editingExerciseId && (
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    {editingExerciseId ? 'แก้ไขคำถาม' : 'สร้าง / เพิ่มคำถาม'}
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    กรอกข้อมูลให้ครบทั้ง 4 ส่วน พร้อมดูตัวอย่างก่อนบันทึก
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  leftIcon={
+                    showLivePreview ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )
+                  }
+                  onClick={() => setShowLivePreview((prev) => !prev)}
+                >
+                  {showLivePreview ? 'ซ่อนตัวอย่าง' : 'ดูตัวอย่าง'}
+                </Button>
+                {editingExerciseId && (
+                  <Button type="button" variant="outline" size="sm" onClick={resetExerciseForm}>
+                    ยกเลิกแก้ไข
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {exerciseFeedback && (
+              <AlertBanner
+                variant={exerciseFeedback.type === 'ok' ? 'success' : 'error'}
+                title={exerciseFeedback.text}
+                onClose={() => setExerciseFeedback(null)}
+              />
+            )}
+
+            {editingExerciseId &&
+              effectiveTargetLessonId &&
+              lessonHasSubmittedHistory(effectiveTargetLessonId) && (
+                <AlertBanner
+                  variant="warning"
+                  icon={<AlertTriangle className="w-4 h-4" />}
+                  title="บทเรียนนี้มีนักเรียนส่งคำตอบแล้ว"
+                  description="การแก้ไขจะมีผลเฉพาะการทำแบบทดสอบใหม่ โดยระบบจะยังคงเก็บคะแนนและประวัติเดิมของนักเรียนไว้ครบถ้วน"
+                />
+              )}
+
+            {/* Section 1: Target Lesson & Question Text */}
+            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800">
+                  1. บทเรียนเป้าหมาย &amp; เนื้อหาคำถาม
+                </span>
+                <Badge variant="neutral" size="sm">
+                  จำเป็น
+                </Badge>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700">
+                  เลือกบทเรียน (เฉพาะระดับชั้นของคุณ)
+                </label>
+                <select
+                  disabled={Boolean(editingExerciseId) || scopedLessons.length === 0}
+                  value={effectiveTargetLessonId}
+                  onChange={(e) => setTargetLessonId(e.target.value)}
+                  className="w-full min-h-[44px] mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white disabled:bg-slate-100"
+                >
+                  {scopedLessons.length === 0 ? (
+                    <option value="">ยังไม่มีบทเรียนในระดับชั้นของคุณ</option>
+                  ) : (
+                    scopedLessons.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        [{l.gradeLabel}] {l.title}
+                      </option>
+                    ))
+                  )}
+                </select>
+                {hasSubmittedQuestion && questionErrors.lesson && (
+                  <p className="text-xs text-rose-600 mt-1">{questionErrors.lesson}</p>
+                )}
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700">ข้อความคำถาม</label>
+                <textarea
+                  ref={questionTextInputRef}
+                  rows={2}
+                  value={qText}
+                  onChange={(e) => setQText(e.target.value)}
+                  placeholder="เช่น 15 × 4 เท่ากับเท่าไร?"
+                  className={`w-full mt-1 px-3 py-2.5 rounded-xl border text-sm leading-relaxed resize-y focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                    hasSubmittedQuestion && questionErrors.questionText
+                      ? 'border-rose-400 bg-rose-50/40'
+                      : 'border-slate-300 bg-white'
+                  }`}
+                />
+                {hasSubmittedQuestion && questionErrors.questionText && (
+                  <p className="text-xs text-rose-600 mt-1">{questionErrors.questionText}</p>
+                )}
+              </div>
+            </div>
+
+            {/* Section 2: Answer Type & Options */}
+            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-3">
+              <div className="text-xs font-bold text-slate-800">2. รูปแบบคำตอบ &amp; ตัวเลือก</div>
+
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={resetExerciseForm}
-                  className="text-xs font-semibold text-slate-500 hover:text-slate-900"
+                  onClick={() => setQType('numeric')}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                    qType === 'numeric'
+                      ? 'bg-blue-700 text-white border-blue-700'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
                 >
-                  ยกเลิกการแก้ไข
+                  กรอกตัวเลข (Numeric)
                 </button>
-              )}
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setQType('multiple_choice')}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                    qType === 'multiple_choice'
+                      ? 'bg-blue-700 text-white border-blue-700'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  ปรนัย (Multiple Choice)
+                </button>
+              </div>
 
-            {editingExerciseId && lessonHasSubmittedHistory(targetLessonId) && (
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
-                <span>
-                  บทเรียนนี้มีนักเรียนส่งคำตอบแล้ว การแก้ไขจะมีผลเฉพาะการทำแบบทดสอบใหม่ โดยระบบจะยังคงเก็บคะแนนและประวัติเดิมของนักเรียนไว้ครบถ้วน
-                </span>
-              </div>
-            )}
+              {qType === 'multiple_choice' && (
+                <div className="space-y-2">
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700">
+                      ตัวเลือก (คั่นด้วยลูกน้ำ ,)
+                    </label>
+                    <input
+                      value={qOptions}
+                      onChange={(e) => setQOptions(e.target.value)}
+                      placeholder="เช่น 10, 20, 30, 40"
+                      className={`w-full min-h-[44px] mt-1 px-3 py-2 rounded-xl border text-sm bg-white ${
+                        hasSubmittedQuestion && questionErrors.options
+                          ? 'border-rose-400 bg-rose-50/40'
+                          : 'border-slate-300'
+                      }`}
+                    />
+                    {hasSubmittedQuestion && questionErrors.options && (
+                      <p className="text-xs text-rose-600 mt-1">{questionErrors.options}</p>
+                    )}
+                  </div>
 
-            <div>
-              <label className="text-xs font-semibold text-slate-600">
-                เลือกบทเรียน (เฉพาะระดับชั้นของคุณ)
-              </label>
-              <select
-                disabled={Boolean(editingExerciseId)}
-                value={targetLessonId}
-                onChange={(e) => setTargetLessonId(e.target.value)}
-                className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white disabled:bg-slate-100"
-              >
-                {scopedLessons.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    [{l.gradeLabel}] {l.title}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-slate-600">รูปแบบคำตอบ</label>
-              <select
-                value={qType}
-                onChange={(e) => setQType(e.target.value as QuestionType)}
-                className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
-              >
-                <option value="numeric">กรอกตัวเลข (Numeric)</option>
-                <option value="multiple_choice">ปรนัย (Multiple Choice)</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-slate-600">คำถาม</label>
-              <input
-                value={qText}
-                onChange={(e) => setQText(e.target.value)}
-                placeholder="เช่น 15 × 4 เท่ากับเท่าไร?"
-                className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
-              />
-            </div>
-            {qType === 'multiple_choice' && (
-              <div>
-                <label className="text-xs font-semibold text-slate-600">ตัวเลือก (คั่นด้วยลูกน้ำ ,)</label>
-                <input
-                  value={qOptions}
-                  onChange={(e) => setQOptions(e.target.value)}
-                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-            )}
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="text-xs font-semibold text-slate-600">เฉลย</label>
-                <input
-                  value={qCorrect}
-                  onChange={(e) => setQCorrect(e.target.value)}
-                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-              {qType === 'numeric' && (
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">คลาดเคลื่อน (±)</label>
-                  <input
-                    value={qTolerance}
-                    onChange={(e) => setQTolerance(e.target.value)}
-                    className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
+                  {parsedOptions.length > 0 && (
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-medium text-slate-500">
+                        คลิกเลือกตัวเลือกเพื่อตั้งเป็นเฉลย:
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {parsedOptions.map((opt, idx) => {
+                          const isSelected = qCorrect.trim() === opt;
+                          return (
+                            <button
+                              key={`${opt}-${idx}`}
+                              type="button"
+                              onClick={() => setQCorrect(opt)}
+                              className={`min-h-[36px] px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors ${
+                                isSelected
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
+                              }`}
+                            >
+                              {isSelected ? '✓ ' : ''}
+                              {opt}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
-              <div>
-                <label className="text-xs font-semibold text-slate-600">คะแนน</label>
-                <input
-                  type="number"
-                  value={qPoints}
-                  onChange={(e) => setQPoints(e.target.value)}
-                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                />
+            </div>
+
+            {/* Section 3: Correct Answer, Tolerance & Points */}
+            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-3">
+              <div className="text-xs font-bold text-slate-800">
+                3. เฉลย {qType === 'numeric' ? 'ค่าคลาดเคลื่อน ' : ''}และคะแนน
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className={qType === 'numeric' ? '' : 'sm:col-span-2'}>
+                  <label className="text-xs font-semibold text-slate-700">เฉลยที่ถูกต้อง</label>
+                  <input
+                    value={qCorrect}
+                    onChange={(e) => setQCorrect(e.target.value)}
+                    placeholder={qType === 'numeric' ? 'เช่น 60' : 'ระบุคำตอบที่ตรงกับตัวเลือก'}
+                    className={`w-full min-h-[44px] mt-1 px-3 py-2 rounded-xl border text-sm bg-white ${
+                      hasSubmittedQuestion && questionErrors.correctAnswer
+                        ? 'border-rose-400 bg-rose-50/40'
+                        : 'border-slate-300'
+                    }`}
+                  />
+                  {hasSubmittedQuestion && questionErrors.correctAnswer && (
+                    <p className="text-xs text-rose-600 mt-1">{questionErrors.correctAnswer}</p>
+                  )}
+                </div>
+
+                {qType === 'numeric' && (
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700">คลาดเคลื่อน (±)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={qTolerance}
+                      onChange={(e) => setQTolerance(e.target.value)}
+                      className={`w-full min-h-[44px] mt-1 px-3 py-2 rounded-xl border text-sm bg-white ${
+                        hasSubmittedQuestion && questionErrors.tolerance
+                          ? 'border-rose-400 bg-rose-50/40'
+                          : 'border-slate-300'
+                      }`}
+                    />
+                    {hasSubmittedQuestion && questionErrors.tolerance && (
+                      <p className="text-xs text-rose-600 mt-1">{questionErrors.tolerance}</p>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-700">คะแนน</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={qPoints}
+                    onChange={(e) => setQPoints(e.target.value)}
+                    className={`w-full min-h-[44px] mt-1 px-3 py-2 rounded-xl border text-sm bg-white ${
+                      hasSubmittedQuestion && questionErrors.points
+                        ? 'border-rose-400 bg-rose-50/40'
+                        : 'border-slate-300'
+                    }`}
+                  />
+                  {hasSubmittedQuestion && questionErrors.points && (
+                    <p className="text-xs text-rose-600 mt-1">{questionErrors.points}</p>
+                  )}
+                </div>
               </div>
             </div>
-            <div>
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-600">คำอธิบายเฉลย</label>
+
+            {/* Section 4: Explanation */}
+            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-800">4. คำอธิบายเฉลย</label>
                 <span className="text-[11px] text-slate-400">กด Enter เพื่อขึ้นบรรทัดใหม่ได้</span>
               </div>
               <textarea
-                rows={4}
+                rows={3}
                 value={qExplain}
                 onChange={(e) => setQExplain(e.target.value)}
-                placeholder={'ตัวอย่าง:\nขั้นที่ 1: หา 15% ของ 1,200 = (15 / 100) × 1,200\nขั้นที่ 2: จะได้ 180 บาท'}
-                className="w-full mt-1.5 px-3 py-2.5 rounded-xl border border-slate-300 text-sm leading-relaxed resize-y focus:outline-none focus:ring-2 focus:ring-blue-600"
+                placeholder={
+                  'ตัวอย่าง:\nขั้นที่ 1: หา 15% ของ 1,200 = (15 / 100) × 1,200\nขั้นที่ 2: จะได้ 180 บาท'
+                }
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm leading-relaxed resize-y focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
-            <div className="flex gap-2">
+
+            {/* Live Preview Panel */}
+            {showLivePreview && (
+              <div className="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/40 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-900">
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                    ตัวอย่างการแสดงผลฝั่งนักเรียน (Live Preview)
+                  </span>
+                  <Badge variant="primary" size="sm">
+                    {Number(qPoints) > 0 ? Number(qPoints) : 10} คะแนน
+                  </Badge>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                  <div className="text-[11px] text-slate-500 font-medium">
+                    {selectedLessonForEditor
+                      ? `${selectedLessonForEditor.gradeLabel} • ${selectedLessonForEditor.title}`
+                      : 'ยังไม่ได้เลือกบทเรียน'}
+                  </div>
+                  <div className="text-sm font-bold text-slate-900 break-words">
+                    {qText.trim() || 'ข้อความคำถามจะปรากฏที่นี่...'}
+                  </div>
+
+                  {qType === 'multiple_choice' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {parsedOptions.length === 0 ? (
+                        <div className="text-xs text-slate-400 italic">ยังไม่มีตัวเลือก</div>
+                      ) : (
+                        parsedOptions.map((opt, i) => {
+                          const isAnswer = qCorrect.trim() === opt && opt !== '';
+                          return (
+                            <div
+                              key={`${opt}-preview-${i}`}
+                              className={`px-3 py-2 rounded-xl border text-xs font-medium flex items-center justify-between ${
+                                isAnswer
+                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                                  : 'border-slate-200 bg-slate-50 text-slate-700'
+                              }`}
+                            >
+                              <span className="truncate">{opt}</span>
+                              {isAnswer && (
+                                <Badge variant="success" size="sm">
+                                  เฉลย
+                                </Badge>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <div className="px-3 py-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-xs text-slate-400">
+                        ช่องให้นักเรียนพิมพ์คำตอบตัวเลข...
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        เฉลย:{' '}
+                        <span className="font-bold text-emerald-700">
+                          {qCorrect.trim() || '-'}
+                        </span>
+                        {Number(qTolerance) > 0 ? ` (ยอมรับคลาดเคลื่อน ±${qTolerance})` : ''}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="text-[11px] text-slate-600 bg-slate-50 p-2.5 rounded-lg border border-slate-200/80 whitespace-pre-line">
+                    <span className="font-semibold text-slate-700">คำอธิบายเฉลย: </span>
+                    {qExplain.trim() || 'ตรวจสอบวิธีทำตามสูตรในบทเรียน'}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="flex gap-2 pt-1">
               {editingExerciseId && (
-                <button
-                  type="button"
-                  onClick={resetExerciseForm}
-                  className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold"
-                >
+                <Button type="button" variant="outline" onClick={resetExerciseForm}>
                   ยกเลิก
-                </button>
+                </Button>
               )}
-              <button
+              <Button
                 type="submit"
+                variant={editingExerciseId ? 'primary' : 'secondary'}
+                fullWidth
+                loading={isSavingExercise}
                 disabled={isSavingExercise}
-                className={`flex-1 py-2.5 rounded-xl text-white text-sm font-semibold disabled:opacity-50 ${
-                  editingExerciseId
-                    ? 'bg-blue-700 hover:bg-blue-800'
-                    : 'bg-emerald-700 hover:bg-emerald-800'
-                }`}
               >
                 {isSavingExercise
                   ? 'กำลังบันทึก...'
                   : editingExerciseId
                     ? 'บันทึกการแก้ไขคำถาม'
                     : 'เพิ่มข้อสอบนี้'}
-              </button>
+              </Button>
             </div>
           </form>
         </div>
       )}
 
       {tab === 'create' && (
-        <form
-          onSubmit={handleCreateLesson}
-          className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-xs space-y-4 max-w-2xl"
-        >
-          <h2 className="text-base font-bold text-slate-900">สร้างบทเรียนใหม่ (จำกัดตามระดับชั้นที่รับผิดชอบ)</h2>
+        <Card padding="lg" className="max-w-2xl">
+          <form onSubmit={handleCreateLesson} className="space-y-4">
+            <CardHeader>
+              <CardTitle>สร้างบทเรียนใหม่ (จำกัดตามระดับชั้นที่รับผิดชอบ)</CardTitle>
+              <CardDescription>
+                บทเรียนที่สร้างจะแสดงให้นักเรียนในห้องเรียนเป้าหมายของปีการศึกษา{' '}
+                {activeYear?.yearLabel ?? '-'}
+              </CardDescription>
+            </CardHeader>
 
-          {assignedGrades.length === 0 ? (
-            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm">
-              คุณยังไม่ได้รับมอบหมายระดับชั้นจาก Admin จึงยังไม่สามารถสร้างบทเรียนได้
-            </div>
-          ) : (
-            <>
-              <div className="grid sm:grid-cols-3 gap-3">
+            {assignedGrades.length === 0 ? (
+              <AlertBanner
+                variant="warning"
+                title="คุณยังไม่ได้รับมอบหมายระดับชั้นจาก Admin"
+                description="กรุณาติดต่อผู้ดูแลระบบเพื่อกำหนดระดับชั้นและห้องเรียนที่รับผิดชอบก่อนสร้างบทเรียน"
+              />
+            ) : (
+              <CardContent className="space-y-4">
+                <div className="grid sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700">
+                      ระดับชั้น (ตามสิทธิ์)
+                    </label>
+                    <select
+                      value={lesGradeId}
+                      onChange={(e) => {
+                        setLesGradeId(e.target.value);
+                        setTargetClassroomIds([]);
+                      }}
+                      className="w-full min-h-[44px] mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                    >
+                      {assignedGrades.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700">วิชา</label>
+                    <input
+                      value={lesSubject}
+                      onChange={(e) => setLesSubject(e.target.value)}
+                      className="w-full min-h-[44px] mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700">บทที่</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={lesChapter}
+                      onChange={(e) => setLesChapter(e.target.value)}
+                      className="w-full min-h-[44px] mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                </div>
+
                 <div>
-                  <label className="text-xs font-semibold text-slate-700">ระดับชั้น (ตามสิทธิ์)</label>
+                  <label className="text-xs font-semibold text-slate-700">ชื่อบทเรียน</label>
+                  <input
+                    value={lesTitle}
+                    onChange={(e) => setLesTitle(e.target.value)}
+                    placeholder="เช่น เศษส่วนเบื้องต้น"
+                    className="w-full min-h-[44px] mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-700">คำอธิบายสั้นๆ</label>
+                  <input
+                    value={lesDesc}
+                    onChange={(e) => setLesDesc(e.target.value)}
+                    className="w-full min-h-[44px] mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-700">เนื้อหาบทเรียน</label>
+                  <textarea
+                    rows={4}
+                    value={lesContent}
+                    onChange={(e) => setLesContent(e.target.value)}
+                    className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+
+                {/* Target Classroom Selector */}
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                  <div className="text-xs font-bold text-slate-800">
+                    กำหนดห้องเรียนเป้าหมาย (ปีการศึกษา {activeYear?.yearLabel})
+                  </div>
+                  <label className="flex items-center gap-2.5 text-sm font-medium text-slate-800 min-h-[36px] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={publishAllInGrade}
+                      onChange={(e) => setPublishAllInGrade(e.target.checked)}
+                      className="w-4 h-4 rounded"
+                    />
+                    เผยแพร่ให้ทุกห้องในระดับชั้นนี้
+                  </label>
+
+                  {!publishAllInGrade && (
+                    <div className="flex flex-wrap gap-2">
+                      {classroomsInSelectedGrade.map((c) => {
+                        const checked = targetClassroomIds.includes(c.id);
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() =>
+                              setTargetClassroomIds((prev) =>
+                                checked ? prev.filter((id) => id !== c.id) : [...prev, c.id]
+                              )
+                            }
+                            className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                              checked
+                                ? 'bg-blue-700 text-white border-blue-700'
+                                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                            }`}
+                          >
+                            {c.roomName}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="text-xs text-slate-500">
+                    ตัวอย่างห้องที่จะเห็นบทเรียนนี้:{' '}
+                    <span className="font-semibold text-slate-800">
+                      {publishAllInGrade
+                        ? classroomsInSelectedGrade.map((c) => c.roomName).join(', ') ||
+                          'ทุกห้องในชั้นนี้'
+                        : targetClassroomIds
+                            .map((id) => classroomsInSelectedGrade.find((c) => c.id === id)?.roomName)
+                            .filter(Boolean)
+                            .join(', ') || 'ยังไม่ได้เลือกห้อง'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <select
-                    value={lesGradeId}
-                    onChange={(e) => {
-                      setLesGradeId(e.target.value);
-                      setTargetClassroomIds([]);
-                    }}
-                    className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                    aria-label="นโยบายการเปิดเผยเฉลย"
+                    value={lesExplanationPolicy}
+                    onChange={(e) => setLesExplanationPolicy(e.target.value as ExplanationPolicy)}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold"
                   >
-                    {assignedGrades.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name}
-                      </option>
-                    ))}
+                    <option value="answer_and_explanation">การเปิดเผย: แสดงเฉลย + คำอธิบาย</option>
+                    <option value="answer_only">การเปิดเผย: แสดงเฉพาะเฉลย</option>
+                    <option value="hidden">การเปิดเผย: ซ่อนเฉลย</option>
+                  </select>
+                  <select
+                    aria-label="สถานะบทเรียน"
+                    value={lesStatus}
+                    onChange={(e) => setLesStatus(e.target.value as LessonStatus)}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold"
+                  >
+                    <option value="published">สถานะ: เผยแพร่ทันที</option>
+                    <option value="draft">สถานะ: ฉบับร่าง</option>
                   </select>
                 </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-700">วิชา</label>
-                  <input
-                    value={lesSubject}
-                    onChange={(e) => setLesSubject(e.target.value)}
-                    className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-700">บทที่</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={lesChapter}
-                    onChange={(e) => setLesChapter(e.target.value)}
-                    className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-              </div>
 
-              <div>
-                <label className="text-xs font-semibold text-slate-700">ชื่อบทเรียน</label>
-                <input
-                  value={lesTitle}
-                  onChange={(e) => setLesTitle(e.target.value)}
-                  placeholder="เช่น เศษส่วนเบื้องต้น"
-                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-700">คำอธิบายสั้นๆ</label>
-                <input
-                  value={lesDesc}
-                  onChange={(e) => setLesDesc(e.target.value)}
-                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-700">เนื้อหาบทเรียน</label>
-                <textarea
-                  rows={4}
-                  value={lesContent}
-                  onChange={(e) => setLesContent(e.target.value)}
-                  className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-
-              {/* Target Classroom Selector */}
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
-                <div className="text-xs font-bold text-slate-800">
-                  กำหนดห้องเรียนเป้าหมาย (ปีการศึกษา {activeYear?.yearLabel})
-                </div>
-                <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
-                  <input
-                    type="checkbox"
-                    checked={publishAllInGrade}
-                    onChange={(e) => setPublishAllInGrade(e.target.checked)}
-                  />
-                  เผยแพร่ให้ทุกห้องในระดับชั้นนี้
-                </label>
-
-                {!publishAllInGrade && (
-                  <div className="flex flex-wrap gap-2">
-                    {classroomsInSelectedGrade.map((c) => {
-                      const checked = targetClassroomIds.includes(c.id);
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() =>
-                            setTargetClassroomIds((prev) =>
-                              checked ? prev.filter((id) => id !== c.id) : [...prev, c.id]
-                            )
-                          }
-                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
-                            checked
-                              ? 'bg-blue-700 text-white border-blue-700'
-                              : 'bg-white text-slate-700 border-slate-300'
-                          }`}
-                        >
-                          {c.roomName}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="text-xs text-slate-500">
-                  ตัวอย่างห้องที่จะเห็นบทเรียนนี้:{' '}
-                  <span className="font-semibold text-slate-800">
-                    {publishAllInGrade
-                      ? classroomsInSelectedGrade.map((c) => c.roomName).join(', ') || 'ทุกห้องในชั้นนี้'
-                      : targetClassroomIds
-                          .map((id) => classroomsInSelectedGrade.find((c) => c.id === id)?.roomName)
-                          .filter(Boolean)
-                          .join(', ') || 'ยังไม่ได้เลือกห้อง'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <select
-                  value={lesExplanationPolicy}
-                  onChange={(e) => setLesExplanationPolicy(e.target.value as ExplanationPolicy)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white font-semibold"
-                >
-                  <option value="answer_and_explanation">การเปิดเผย: แสดงเฉลย + คำอธิบาย</option>
-                  <option value="answer_only">การเปิดเผย: แสดงเฉพาะเฉลย</option>
-                  <option value="hidden">การเปิดเผย: ซ่อนเฉลย</option>
-                </select>
-                <select
-                  value={lesStatus}
-                  onChange={(e) => setLesStatus(e.target.value as LessonStatus)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white font-semibold"
-                >
-                  <option value="published">สถานะ: เผยแพร่ทันที</option>
-                  <option value="draft">สถานะ: ฉบับร่าง</option>
-                </select>
-              </div>
-
-              <button
-                type="submit"
-                className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold"
-              >
-                บันทึกบทเรียน
-              </button>
-            </>
-          )}
-        </form>
+                <Button type="submit" variant="primary" size="lg" fullWidth>
+                  บันทึกบทเรียน
+                </Button>
+              </CardContent>
+            )}
+          </form>
+        </Card>
       )}
-      {pendingDeleteExercise && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-200">
-            <h3 className="text-lg font-bold text-slate-900">ยืนยันการลบคำถาม?</h3>
-            <p className="text-sm text-slate-700 bg-slate-50 p-3 rounded-xl border border-slate-200">
+
+      <Modal
+        open={Boolean(pendingDeleteExercise)}
+        onClose={() => setPendingDeleteExercise(null)}
+        title="ยืนยันการลบคำถาม?"
+        description="การลบคำถามจะมีผลทันทีสำหรับแบบทดสอบใหม่"
+        size="md"
+        footer={
+          <div className="flex gap-2 w-full">
+            <Button
+              type="button"
+              variant="outline"
+              fullWidth
+              onClick={() => setPendingDeleteExercise(null)}
+            >
+              ยกเลิก
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              fullWidth
+              onClick={() => {
+                if (!pendingDeleteExercise) return;
+                const res = onDeleteExercise(
+                  pendingDeleteExercise.lessonId,
+                  pendingDeleteExercise.exercise.id
+                );
+                if (!res.ok) {
+                  setFeedback({ type: 'err', text: res.error ?? 'ไม่สามารถลบคำถามได้' });
+                } else {
+                  if (editingExerciseId === pendingDeleteExercise.exercise.id) {
+                    resetExerciseForm();
+                  }
+                  setFeedback({ type: 'ok', text: 'ลบคำถามเรียบร้อยแล้ว' });
+                }
+                setPendingDeleteExercise(null);
+              }}
+            >
+              ยืนยันลบคำถาม
+            </Button>
+          </div>
+        }
+      >
+        {pendingDeleteExercise && (
+          <div className="space-y-3">
+            <p className="text-sm text-slate-700 bg-slate-50 p-3.5 rounded-xl border border-slate-200 break-words">
               {pendingDeleteExercise.exercise.questionText}
             </p>
             {lessonHasSubmittedHistory(pendingDeleteExercise.lessonId) && (
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
-                บทเรียนนี้มีประวัติการทำข้อสอบของนักเรียนอยู่แล้ว การลบคำถามจะไม่ลบคะแนนหรือประวัติย้อนหลังเดิม
-              </div>
+              <AlertBanner
+                variant="warning"
+                title="บทเรียนนี้มีประวัติการทำข้อสอบของนักเรียนอยู่แล้ว"
+                description="การลบคำถามจะไม่ลบคะแนนหรือประวัติย้อนหลังเดิมของนักเรียน"
+              />
             )}
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setPendingDeleteExercise(null)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700"
-              >
-                ยกเลิก
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const res = onDeleteExercise(
-                    pendingDeleteExercise.lessonId,
-                    pendingDeleteExercise.exercise.id
-                  );
-                  if (!res.ok) {
-                    setFeedback({ type: 'err', text: res.error ?? 'ไม่สามารถลบคำถามได้' });
-                  } else {
-                    if (editingExerciseId === pendingDeleteExercise.exercise.id) {
-                      resetExerciseForm();
-                    }
-                    setFeedback({ type: 'ok', text: 'ลบคำถามเรียบร้อยแล้ว' });
-                  }
-                  setPendingDeleteExercise(null);
-                }}
-                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold"
-              >
-                ยืนยันลบคำถาม
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </AppShell>
   );
 };

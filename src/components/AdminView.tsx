@@ -1,12 +1,16 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   BarChart3,
   BookOpen,
   Building2,
   Calendar,
-  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
+  Clock3,
+  Database,
   Download,
   Edit3,
   FileBarChart2,
@@ -17,10 +21,8 @@ import {
   RotateCcw,
   School,
   Search,
-  Database,
   Settings,
   ShieldCheck,
-  Clock3,
   Upload,
   UserPlus,
   Users,
@@ -49,6 +51,18 @@ import {
   UserProfile,
 } from '../types';
 import { AppShell } from './AppShell';
+import {
+  AlertBanner,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  EmptyState,
+  Modal,
+} from './ui';
 
 interface AdminViewProps {
   db: AppDatabase;
@@ -91,8 +105,9 @@ interface AdminViewProps {
   onAddTeacher: (
     fullName: string,
     assignedGradeIds: string[],
-    assignedClassroomIds: string[]
-  ) => void;
+    assignedClassroomIds: string[],
+    credentials?: { email: string; password: string }
+  ) => void | Promise<void>;
   onUpdateTeacherAssignments: (
     teacherId: string,
     academicYearId: string,
@@ -120,6 +135,8 @@ type AdminTab =
   | 'backup'
   | 'settings';
 
+type StructureSubTab = 'classrooms' | 'grades' | 'years';
+
 const ADMIN_TAB_LABELS: Record<AdminTab, string> = {
   overview: 'ภาพรวมระบบ',
   structure: 'โครงสร้างการศึกษา',
@@ -129,6 +146,77 @@ const ADMIN_TAB_LABELS: Record<AdminTab, string> = {
   reports: 'รายงาน',
   backup: 'สำรองและกู้คืนข้อมูล',
   settings: 'ตั้งค่าระบบ',
+};
+
+const PAGE_SIZE = 10;
+
+interface PageHeaderProps {
+  title: string;
+  description: string;
+  action?: React.ReactNode;
+}
+
+const PageHeader: React.FC<PageHeaderProps> = ({ title, description, action }) => (
+  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-1">
+    <div className="min-w-0">
+      <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">{title}</h1>
+      <p className="text-xs sm:text-sm text-slate-500 mt-0.5">{description}</p>
+    </div>
+    {action && <div className="shrink-0 flex flex-wrap gap-2">{action}</div>}
+  </div>
+);
+
+interface PaginationBarProps {
+  page: number;
+  totalItems: number;
+  pageSize?: number;
+  onPageChange: (nextPage: number) => void;
+}
+
+const PaginationBar: React.FC<PaginationBarProps> = ({
+  page,
+  totalItems,
+  pageSize = PAGE_SIZE,
+  onPageChange,
+}) => {
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  if (totalItems <= pageSize) return null;
+
+  const safePage = Math.min(page, totalPages);
+  const start = (safePage - 1) * pageSize + 1;
+  const end = Math.min(safePage * pageSize, totalItems);
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 text-xs text-slate-600">
+      <div>
+        แสดง <span className="font-semibold text-slate-900">{start}-{end}</span> จาก{' '}
+        <span className="font-semibold text-slate-900">{totalItems}</span> รายการ
+      </div>
+      <div className="flex items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={safePage <= 1}
+          onClick={() => onPageChange(safePage - 1)}
+          leftIcon={<ChevronLeft className="w-4 h-4" />}
+        >
+          ก่อนหน้า
+        </Button>
+        <span className="font-mono font-semibold text-slate-700 px-1.5">
+          {safePage} / {totalPages}
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={safePage >= totalPages}
+          onClick={() => onPageChange(safePage + 1)}
+          rightIcon={<ChevronRight className="w-4 h-4" />}
+        >
+          ถัดไป
+        </Button>
+      </div>
+    </div>
+  );
 };
 
 export const AdminView: React.FC<AdminViewProps> = ({
@@ -158,11 +246,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onLogout,
 }) => {
   const [tab, setTab] = useState<AdminTab>('overview');
+  const [structureSubTab, setStructureSubTab] = useState<StructureSubTab>('classrooms');
   const [peopleSubTab, setPeopleSubTab] = useState<'students' | 'teachers'>('students');
   const [reportSubTab, setReportSubTab] = useState<'students' | 'classrooms' | 'quizzes'>('students');
   const [contextEduLevel, setContextEduLevel] = useState<'all' | GradeCategory>('all');
   const [assessmentClassroomId, setAssessmentClassroomId] = useState<string>('all');
+  const [assessmentSearch, setAssessmentSearch] = useState('');
+  const [assessmentPage, setAssessmentPage] = useState(1);
+
   const [schoolName, setSchoolName] = useState(db.school.name);
+  const [settingsFeedback, setSettingsFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+
   const [newYear, setNewYear] = useState('');
   const [selectedGradeCategory, setSelectedGradeCategory] = useState<GradeCategory>('primary');
   const [newGradeName, setNewGradeName] = useState('');
@@ -186,18 +282,29 @@ export const AdminView: React.FC<AdminViewProps> = ({
   );
   const yearClassrooms = db.classrooms.filter((c) => c.academicYearId === selectedYear?.id);
   const yearLessons = db.lessons.filter((l) => l.academicYearId === selectedYear?.id);
+  const yearEnrollments = db.studentEnrollments.filter(
+    (e) => e.academicYearId === selectedYear?.id
+  );
 
+  // Classroom form & filters
+  const [showAddClassroomModal, setShowAddClassroomModal] = useState(false);
   const [roomYearId, setRoomYearId] = useState(selectedYear?.id ?? '');
   const [roomGradeId, setRoomGradeId] = useState(activeGrades[0]?.id ?? '');
-  const [deleteYearTargetId, setDeleteYearTargetId] = useState<string | null>(null);
-  const [yearFeedback, setYearFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [roomNumber, setRoomNumber] = useState('1');
   const [joinCode, setJoinCode] = useState('');
   const [isSavingClassroom, setIsSavingClassroom] = useState(false);
   const [classroomError, setClassroomError] = useState('');
   const [classroomSuccess, setClassroomSuccess] = useState('');
+  const [classroomSearch, setClassroomSearch] = useState('');
+  const [classroomGradeFilter, setClassroomGradeFilter] = useState('all');
+  const [classroomPage, setClassroomPage] = useState(1);
   const [duplicateModalClassroom, setDuplicateModalClassroom] = useState<Classroom | null>(null);
   const [highlightedClassroomId, setHighlightedClassroomId] = useState<string | null>(null);
+
+  // Academic Year archive/delete confirmation
+  const [deleteYearTargetId, setDeleteYearTargetId] = useState<string | null>(null);
+  const [archiveYearTargetId, setArchiveYearTargetId] = useState<string | null>(null);
+  const [yearFeedback, setYearFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Edit Classroom Modal state
   const [editingClassroom, setEditingClassroom] = useState<Classroom | null>(null);
@@ -207,6 +314,67 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [editJoinCode, setEditJoinCode] = useState('');
   const [editConfirmStep, setEditConfirmStep] = useState(false);
   const [editError, setEditError] = useState('');
+
+  // People state
+  const [teacherName, setTeacherName] = useState('');
+  const [teacherEmail, setTeacherEmail] = useState('');
+  const [teacherPassword, setTeacherPassword] = useState('');
+  const [teacherSearch, setTeacherSearch] = useState('');
+  const [teacherPage, setTeacherPage] = useState(1);
+  const [teacherFeedback, setTeacherFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+  const [stuSearch, setStuSearch] = useState('');
+  const [stuGradeFilter, setStuGradeFilter] = useState('all');
+  const [stuStatusFilter, setStuStatusFilter] = useState<'all' | StudentStatus>('all');
+  const [stuPage, setStuPage] = useState(1);
+  const [studentFeedback, setStudentFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+  const [pendingSuspendStudent, setPendingSuspendStudent] = useState<{
+    studentId: string;
+    name: string;
+  } | null>(null);
+
+  // Learning state
+  const [lessonSearch, setLessonSearch] = useState('');
+  const [lessonGradeFilter, setLessonGradeFilter] = useState('all');
+  const [lessonStatusFilter, setLessonStatusFilter] = useState<'all' | LessonStatus>('all');
+  const [lessonPage, setLessonPage] = useState(1);
+  const [lessonFeedback, setLessonFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+
+  // Reports state
+  const [isExportingReport, setIsExportingReport] = useState(false);
+  const [reportFeedback, setReportFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+
+  // Reset confirm
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+
+  // Excel (.xlsx) Backup & Restore state
+  const [backupYearId, setBackupYearId] = useState(activeYear?.id ?? '');
+  const [isCreatingBackup, setIsCreatingBackup] = useState(false);
+  const [backupFeedback, setBackupFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+  const [pendingBackupType, setPendingBackupType] = useState<'full' | 'academic_year' | null>(null);
+  const [backupHistory, setBackupHistory] = useState<BackupArtifact[]>([]);
+  const [auditLogs, setAuditLogs] = useState<
+    Array<{
+      id: string;
+      action: string;
+      actor: string;
+      status: 'success' | 'failed';
+      detail: string;
+      timestamp: string;
+    }>
+  >([]);
+  const [restorePreview, setRestorePreview] = useState<RestorePreviewResult | null>(null);
+  const [restoreFileName, setRestoreFileName] = useState('');
+  const [isRestoring, setIsRestoring] = useState(false);
 
   const selectedRoomYear = db.academicYears.find((y) => y.id === roomYearId);
   const selectedRoomGrade = db.grades.find((g) => g.id === roomGradeId);
@@ -260,6 +428,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
     if (!res.ok) {
       if (res.duplicateClassroom) {
+        setShowAddClassroomModal(false);
         setDuplicateModalClassroom(res.duplicateClassroom);
         return;
       }
@@ -272,34 +441,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
     );
     setHighlightedClassroomId(res.data?.id ?? null);
     setJoinCode('');
+    setShowAddClassroomModal(false);
   };
-
-  const [teacherName, setTeacherName] = useState('');
-  const [stuSearch, setStuSearch] = useState('');
-  const [stuGradeFilter, setStuGradeFilter] = useState('all');
-  const [showResetConfirm, setShowResetConfirm] = useState(false);
-
-  // Excel (.xlsx) Backup & Restore state
-  const [backupYearId, setBackupYearId] = useState(activeYear?.id ?? '');
-  const [isCreatingBackup, setIsCreatingBackup] = useState(false);
-  const [backupFeedback, setBackupFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
-    null
-  );
-  const [pendingBackupType, setPendingBackupType] = useState<'full' | 'academic_year' | null>(null);
-  const [backupHistory, setBackupHistory] = useState<BackupArtifact[]>([]);
-  const [auditLogs, setAuditLogs] = useState<
-    Array<{
-      id: string;
-      action: string;
-      actor: string;
-      status: 'success' | 'failed';
-      detail: string;
-      timestamp: string;
-    }>
-  >([]);
-  const [restorePreview, setRestorePreview] = useState<RestorePreviewResult | null>(null);
-  const [restoreFileName, setRestoreFileName] = useState('');
-  const [isRestoring, setIsRestoring] = useState(false);
 
   const downloadExcelArtifact = (artifact: BackupArtifact) => {
     const blob = new Blob([artifact.buffer.buffer as ArrayBuffer], {
@@ -425,26 +568,64 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
-  const yearEnrollments = db.studentEnrollments.filter(
-    (e) => e.academicYearId === selectedYear?.id
-  );
+  const filteredClassrooms = useMemo(() => {
+    const q = classroomSearch.trim().toLowerCase();
+    return yearClassrooms
+      .filter((c) => {
+        if (classroomGradeFilter !== 'all' && c.gradeId !== classroomGradeFilter) return false;
+        if (!q) return true;
+        return (
+          c.roomName.toLowerCase().includes(q) ||
+          c.joinCode.toLowerCase().includes(q) ||
+          String(c.roomNumber).includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const ga = yearGrades.find((g) => g.id === a.gradeId)?.orderIndex ?? 99;
+        const gb = yearGrades.find((g) => g.id === b.gradeId)?.orderIndex ?? 99;
+        return ga - gb || a.roomNumber - b.roomNumber;
+      });
+  }, [yearClassrooms, yearGrades, classroomSearch, classroomGradeFilter]);
 
-  const filteredStudents = db.students
-    .map((s) => {
-      const enr = yearEnrollments.find((e) => e.studentId === s.id);
-      return enr ? { student: s, enrollment: enr } : null;
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== null)
-    .filter(({ student, enrollment }) => {
-      if (stuGradeFilter !== 'all' && enrollment.gradeId !== stuGradeFilter) return false;
-      if (!stuSearch.trim()) return true;
-      const q = stuSearch.trim().toLowerCase();
+  const filteredStudents = useMemo(() => {
+    const q = stuSearch.trim().toLowerCase();
+    return db.students
+      .map((s) => {
+        const enr = yearEnrollments.find((e) => e.studentId === s.id);
+        return enr ? { student: s, enrollment: enr } : null;
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+      .filter(({ student, enrollment }) => {
+        if (stuGradeFilter !== 'all' && enrollment.gradeId !== stuGradeFilter) return false;
+        if (stuStatusFilter !== 'all' && enrollment.status !== stuStatusFilter) return false;
+        if (!q) return true;
+        return (
+          student.firstName.toLowerCase().includes(q) ||
+          student.lastName.toLowerCase().includes(q) ||
+          student.studentCode.toLowerCase().includes(q)
+        );
+      });
+  }, [db.students, yearEnrollments, stuGradeFilter, stuStatusFilter, stuSearch]);
+
+  const filteredTeachers = useMemo(() => {
+    const q = teacherSearch.trim().toLowerCase();
+    if (!q) return db.teachers;
+    return db.teachers.filter((t) => t.fullName.toLowerCase().includes(q));
+  }, [db.teachers, teacherSearch]);
+
+  const filteredLessons = useMemo(() => {
+    const q = lessonSearch.trim().toLowerCase();
+    return yearLessons.filter((l) => {
+      if (lessonGradeFilter !== 'all' && l.gradeId !== lessonGradeFilter) return false;
+      if (lessonStatusFilter !== 'all' && l.status !== lessonStatusFilter) return false;
+      if (!q) return true;
       return (
-        student.firstName.toLowerCase().includes(q) ||
-        student.lastName.toLowerCase().includes(q) ||
-        student.studentCode.toLowerCase().includes(q)
+        l.title.toLowerCase().includes(q) ||
+        l.subject.toLowerCase().includes(q) ||
+        l.gradeLabel.toLowerCase().includes(q)
       );
     });
+  }, [yearLessons, lessonGradeFilter, lessonStatusFilter, lessonSearch]);
 
   const handleSelectYear = (yearId: string) => {
     onSelectAcademicYear(yearId);
@@ -454,10 +635,29 @@ export const AdminView: React.FC<AdminViewProps> = ({
     );
     setRoomGradeId(nextActiveGrades[0]?.id ?? '');
     setStuGradeFilter('all');
+    setClassroomGradeFilter('all');
+    setLessonGradeFilter('all');
+    setAssessmentClassroomId('all');
+    setClassroomPage(1);
+    setStuPage(1);
+    setLessonPage(1);
+    setAssessmentPage(1);
     setClassroomError('');
     setClassroomSuccess('');
     setGradeFeedback(null);
+    setYearFeedback(null);
   };
+
+  const pagedClassrooms = filteredClassrooms.slice(
+    (classroomPage - 1) * PAGE_SIZE,
+    classroomPage * PAGE_SIZE
+  );
+  const pagedStudents = filteredStudents.slice((stuPage - 1) * PAGE_SIZE, stuPage * PAGE_SIZE);
+  const pagedTeachers = filteredTeachers.slice((teacherPage - 1) * 6, teacherPage * 6);
+  const pagedLessons = filteredLessons.slice(
+    (lessonPage - 1) * PAGE_SIZE,
+    lessonPage * PAGE_SIZE
+  );
 
   return (
     <AppShell
@@ -475,11 +675,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
             value={selectedYear?.id ?? ''}
             onChange={(e) => handleSelectYear(e.target.value)}
             aria-label="เลือกปีการศึกษา"
-            className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900"
+            className="max-w-[165px] sm:max-w-none truncate px-2.5 sm:px-3 py-2 min-h-[40px] rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900"
           >
             {db.academicYears.map((y) => (
               <option key={y.id} value={y.id}>
-                ปีการศึกษา {y.yearLabel}
+                ปี {y.yearLabel}
                 {y.isActive ? ' (ปีหลัก)' : ''}
                 {y.status === 'archived' ? ' [Archived]' : ''}
               </option>
@@ -500,11 +700,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
     >
       {/* Breadcrumb & Global Context Bar */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-        <div>
-          Admin / <span className="font-semibold text-slate-800">{ADMIN_TAB_LABELS[tab]}</span> •{' '}
-          <span className="text-indigo-700 font-semibold">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span>Admin</span>
+          <span>/</span>
+          <span className="font-semibold text-slate-800">{ADMIN_TAB_LABELS[tab]}</span>
+          <span>•</span>
+          <Badge variant={isSelectedYearArchived ? 'warning' : 'primary'} size="sm" dot>
             ปีการศึกษา {selectedYear?.yearLabel ?? '-'}
-          </span>
+            {isSelectedYearArchived ? ' (Archived)' : ''}
+          </Badge>
         </div>
         {tab === 'assessment' && (
           <select
@@ -512,8 +716,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
             onChange={(e) => {
               setContextEduLevel(e.target.value as 'all' | GradeCategory);
               setAssessmentClassroomId('all');
+              setAssessmentPage(1);
             }}
-            className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
+            aria-label="กรองตามระดับการศึกษา"
+            className="px-3 py-1.5 min-h-[38px] rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-700"
           >
             <option value="all">ทุกระดับการศึกษา</option>
             <option value="kindergarten">อนุบาล (Kindergarten)</option>
@@ -524,12 +730,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
       </div>
 
       {isSelectedYearArchived && (
-        <div className="mb-4 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
-          <span>
-            ปีการศึกษา {selectedYear?.yearLabel} ถูก Archive แล้ว — สามารถดูข้อมูลย้อนหลังได้ แต่ไม่สามารถเพิ่มหรือแก้ไขข้อมูลในหน้านี้ได้
-          </span>
-        </div>
+        <AlertBanner
+          variant="warning"
+          className="mb-4"
+          title={`ปีการศึกษา ${selectedYear?.yearLabel} ถูก Archive แล้ว`}
+          description="สามารถดูข้อมูลย้อนหลังและส่งออกรายงานได้ แต่ไม่สามารถเพิ่มหรือแก้ไขข้อมูลในปีนี้ได้"
+        />
       )}
 
       {/* 1. OVERVIEW TAB */}
@@ -548,191 +754,421 @@ export const AdminView: React.FC<AdminViewProps> = ({
             (e) => yearGrades.find((g) => g.id === e.gradeId)?.category === 'secondary'
           ).length,
         };
+        const latestBackup = backupHistory[0];
+
         return (
           <div className="space-y-5">
+            <PageHeader
+              title={`ภาพรวมระบบ — ปีการศึกษา ${selectedYear?.yearLabel ?? '-'}`}
+              description="สรุปข้อมูลสำคัญของโรงเรียนและทางลัดจัดการงานประจำวัน"
+              action={
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    setTab('structure');
+                    setStructureSubTab('classrooms');
+                    setShowAddClassroomModal(true);
+                  }}
+                  disabled={isSelectedYearArchived}
+                  leftIcon={<Plus className="w-4 h-4" />}
+                >
+                  เพิ่มห้องเรียน
+                </Button>
+              }
+            />
+
+            {/* KPIs */}
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
               {[
-                { label: 'นักเรียนในปีนี้', value: yearEnrollments.length },
-                { label: 'ครูทั้งหมด', value: db.teachers.length },
-                { label: 'ห้องเรียน', value: yearClassrooms.length },
-                { label: 'บทเรียน', value: yearLessons.length },
-                { label: 'คลังข้อสอบ (ข้อ)', value: totalQuestions },
+                { label: 'นักเรียนในปีนี้', value: yearEnrollments.length, sub: 'ลงทะเบียนแล้ว' },
+                { label: 'ครูผู้สอน', value: db.teachers.length, sub: 'ทั้งหมดในระบบ' },
+                { label: 'ห้องเรียน', value: yearClassrooms.length, sub: `ปี ${selectedYear?.yearLabel}` },
+                { label: 'บทเรียน', value: yearLessons.length, sub: `ปี ${selectedYear?.yearLabel}` },
+                { label: 'คลังข้อสอบ (ข้อ)', value: totalQuestions, sub: 'ทุกบทเรียนในปีนี้' },
               ].map((kpi) => (
-                <div key={kpi.label} className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs">
-                  <div className="text-xs text-slate-500">{kpi.label}</div>
+                <Card key={kpi.label} padding="sm">
+                  <div className="text-xs font-medium text-slate-500">{kpi.label}</div>
                   <div className="text-2xl font-bold text-slate-900 font-mono mt-1">{kpi.value}</div>
-                </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">{kpi.sub}</div>
+                </Card>
               ))}
             </div>
 
-            <div className="grid md:grid-cols-2 gap-5">
-              <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-3">
-                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <BarChart3 className="w-5 h-5 text-indigo-700" /> สัดส่วนนักเรียนตามระดับการศึกษา (ปี{' '}
-                  {selectedYear?.yearLabel})
-                </h2>
-                <div className="space-y-2.5 text-sm">
-                  <div className="flex justify-between p-3 rounded-xl bg-amber-50/70 border border-amber-200">
-                    <span className="font-semibold text-amber-900">อนุบาล (Kindergarten)</span>
-                    <span className="font-bold font-mono">{eduCounts.kindergarten} คน</span>
-                  </div>
-                  <div className="flex justify-between p-3 rounded-xl bg-sky-50/70 border border-sky-200">
-                    <span className="font-semibold text-sky-900">ประถมศึกษา (Primary)</span>
-                    <span className="font-bold font-mono">{eduCounts.primary} คน</span>
-                  </div>
-                  <div className="flex justify-between p-3 rounded-xl bg-slate-50 border border-slate-200">
-                    <span className="font-semibold text-slate-900">มัธยมศึกษา (Secondary)</span>
-                    <span className="font-bold font-mono">{eduCounts.secondary} คน</span>
-                  </div>
-                </div>
-              </div>
+            {/* Quick Actions */}
+            <Card padding="md">
+              <CardHeader>
+                <CardTitle>ทางลัดการจัดการ (Quick Actions)</CardTitle>
+                <CardDescription>เข้าถึงงานที่ใช้บ่อยได้ทันที</CardDescription>
+              </CardHeader>
+              <CardContent className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {[
+                  {
+                    label: 'จัดการห้องเรียน',
+                    desc: `${yearClassrooms.length} ห้องในปีนี้`,
+                    icon: <Building2 className="w-4 h-4 text-indigo-700" />,
+                    onClick: () => {
+                      setTab('structure');
+                      setStructureSubTab('classrooms');
+                    },
+                  },
+                  {
+                    label: 'นักเรียนและครู',
+                    desc: `${yearEnrollments.length} คน / ${db.teachers.length} ครู`,
+                    icon: <Users className="w-4 h-4 text-sky-700" />,
+                    onClick: () => setTab('people'),
+                  },
+                  {
+                    label: 'ส่งออกรายงาน Excel',
+                    desc: 'แยกตามปีการศึกษา',
+                    icon: <FileBarChart2 className="w-4 h-4 text-emerald-700" />,
+                    onClick: () => setTab('reports'),
+                  },
+                  {
+                    label: 'สำรองข้อมูล (.xlsx)',
+                    desc: 'Full / เฉพาะปีการศึกษา',
+                    icon: <Database className="w-4 h-4 text-slate-700" />,
+                    onClick: () => setTab('backup'),
+                  },
+                ].map((qa) => (
+                  <button
+                    key={qa.label}
+                    type="button"
+                    onClick={qa.onClick}
+                    className="min-h-[64px] p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-white hover:border-indigo-300 hover:shadow-xs text-left transition flex items-start justify-between gap-2 group"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                        {qa.icon}
+                        <span className="truncate">{qa.label}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-1 truncate">{qa.desc}</div>
+                    </div>
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-600 shrink-0 mt-0.5" />
+                  </button>
+                ))}
+              </CardContent>
+            </Card>
 
-              <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-3">
-                <h2 className="text-base font-bold text-slate-900">สถิติการประเมินผลล่าสุด</h2>
-                <div className="grid grid-cols-2 gap-3 text-sm">
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                    <div className="text-xs text-slate-500">ครั้งที่ทำแบบทดสอบ</div>
-                    <div className="text-xl font-bold font-mono mt-0.5">{yearAttempts.length}</div>
+            <div className="grid md:grid-cols-2 gap-5">
+              <Card padding="md">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <BarChart3 className="w-5 h-5 text-indigo-700" />
+                    สัดส่วนนักเรียนตามระดับการศึกษา
+                  </CardTitle>
+                  <CardDescription>ข้อมูลเฉพาะปีการศึกษา {selectedYear?.yearLabel}</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-2.5 text-sm">
+                  <div className="flex justify-between items-center p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+                    <span className="font-semibold text-amber-900">อนุบาล (Kindergarten)</span>
+                    <span className="font-bold font-mono text-amber-950">{eduCounts.kindergarten} คน</span>
                   </div>
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                    <div className="text-xs text-slate-500">บันทึกคะแนนรายบท</div>
-                    <div className="text-xl font-bold font-mono mt-0.5">{yearScores.length}</div>
+                  <div className="flex justify-between items-center p-3 rounded-xl bg-sky-50/70 border border-sky-200">
+                    <span className="font-semibold text-sky-900">ประถมศึกษา (Primary)</span>
+                    <span className="font-bold font-mono text-sky-950">{eduCounts.primary} คน</span>
                   </div>
-                </div>
-              </div>
+                  <div className="flex justify-between items-center p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <span className="font-semibold text-slate-900">มัธยมศึกษา (Secondary)</span>
+                    <span className="font-bold font-mono text-slate-950">{eduCounts.secondary} คน</span>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card padding="md">
+                <CardHeader>
+                  <CardTitle>กิจกรรมล่าสุดและสถานะระบบ</CardTitle>
+                  <CardDescription>ภาพรวมการประเมินผลและการสำรองข้อมูล</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <div className="grid grid-cols-2 gap-3 text-sm">
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="text-xs text-slate-500">ครั้งที่ทำแบบทดสอบ</div>
+                      <div className="text-xl font-bold font-mono mt-0.5 text-slate-900">
+                        {yearAttempts.length}
+                      </div>
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="text-xs text-slate-500">บันทึกคะแนนรายบท</div>
+                      <div className="text-xl font-bold font-mono mt-0.5 text-slate-900">
+                        {yearScores.length}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs">
+                    <div>
+                      <div className="font-semibold text-slate-800">สถานะการสำรองข้อมูล (เซสชันนี้)</div>
+                      <div className="text-slate-500 mt-0.5">
+                        {latestBackup
+                          ? `ล่าสุด: ${latestBackup.filename}`
+                          : 'ยังไม่มีการสร้างไฟล์ Backup ในเซสชันนี้'}
+                      </div>
+                    </div>
+                    <Badge variant={latestBackup ? 'success' : 'neutral'} size="sm">
+                      {latestBackup ? 'พร้อมใช้งาน' : 'รอดำเนินการ'}
+                    </Badge>
+                  </div>
+                </CardContent>
+              </Card>
             </div>
           </div>
         );
       })()}
+
+      {/* 2. STRUCTURE TAB (Academic Years, Grades, Classrooms) */}
       {tab === 'structure' && (
         <div className="space-y-5">
-          <div className="grid md:grid-cols-2 gap-5">
-            {/* School Name */}
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-3">
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <School className="w-5 h-5 text-indigo-700" /> ข้อมูลโรงเรียน
-              </h2>
-              <input
-                value={schoolName}
-                onChange={(e) => setSchoolName(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-              />
-              <button
-                onClick={() => onUpdateSchoolName(schoolName)}
-                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
-              >
-                บันทึกชื่อโรงเรียน
-              </button>
-            </div>
-
-            {/* Academic Years */}
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-3">
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <Calendar className="w-5 h-5 text-indigo-700" /> ปีการศึกษา (ตั้งปีหลัก / Archive / ลบ)
-              </h2>
-              <div className="space-y-2">
-                {db.academicYears.map((y) => (
-                  <div
-                    key={y.id}
-                    className={`flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border text-xs ${
-                      y.id === selectedYear?.id
-                        ? 'border-indigo-300 bg-indigo-50/50'
-                        : 'border-slate-200 bg-slate-50/60'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleSelectYear(y.id)}
-                      className="font-bold text-slate-900 text-left"
-                    >
-                      ปี {y.yearLabel}{' '}
-                      {y.isActive && (
-                        <span className="ml-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px]">
-                          ปีหลัก
-                        </span>
-                      )}
-                      {y.status === 'archived' && (
-                        <span className="ml-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px]">
-                          Archived
-                        </span>
-                      )}
-                    </button>
-                    <div className="flex gap-1.5">
-                      {!y.isActive && y.status !== 'archived' && (
-                        <button
-                          type="button"
-                          onClick={() => onSetActiveAcademicYear(y.id)}
-                          className="px-2 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 font-semibold text-slate-700"
-                        >
-                          ตั้งเป็นปีหลัก
-                        </button>
-                      )}
-                      {!y.isActive && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const res = onToggleArchiveAcademicYear(y.id);
-                            if (!res.ok) setYearFeedback({ type: 'err', text: res.error ?? 'ดำเนินการไม่สำเร็จ' });
-                          }}
-                          className="px-2 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 font-semibold text-slate-700"
-                        >
-                          {y.status === 'archived' ? 'กู้คืน' : 'Archive'}
-                        </button>
-                      )}
-                      {!y.isActive && (
-                        <button
-                          type="button"
-                          onClick={() => setDeleteYearTargetId(y.id)}
-                          className="px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 hover:bg-rose-100 font-semibold text-rose-700"
-                        >
-                          ลบ
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              {yearFeedback && (
-                <p className="text-xs font-medium text-rose-600">{yearFeedback.text}</p>
-              )}
-              <div className="flex gap-2">
-                <input
-                  value={newYear}
-                  onChange={(e) => {
-                    setNewYear(e.target.value);
-                    setYearFeedback(null);
-                  }}
-                  placeholder="เพิ่มปีการศึกษา เช่น 2570"
-                  className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                />
-                <button
-                  type="button"
+          <PageHeader
+            title="โครงสร้างการศึกษา"
+            description="จัดการปีการศึกษา ระดับชั้น และห้องเรียน (แยกข้อมูลอิสระตามปีการศึกษา)"
+            action={
+              structureSubTab === 'classrooms' ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={isSelectedYearArchived}
                   onClick={() => {
-                    if (!newYear.trim()) return;
-                    const res = onAddAcademicYear(newYear);
-                    if (!res.ok) {
-                      setYearFeedback({ type: 'err', text: res.error ?? 'เพิ่มปีการศึกษาไม่สำเร็จ' });
-                      return;
-                    }
-                    setNewYear('');
+                    setClassroomError('');
+                    setShowAddClassroomModal(true);
                   }}
-                  className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-semibold"
+                  leftIcon={<Plus className="w-4 h-4" />}
                 >
-                  เพิ่ม
-                </button>
-              </div>
-            </div>
+                  เพิ่มห้องเรียน
+                </Button>
+              ) : undefined
+            }
+          />
 
-            {/* Dynamic Grades with Category Filter (อนุบาล / ประถม / มัธยม) */}
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <Layers className="w-5 h-5 text-indigo-700" /> ระดับชั้น (เปิด/ปิด หรือเพิ่มได้)
-                </h2>
+          {/* Sub-tabs for Structure */}
+          <div className="flex flex-wrap gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200 w-full sm:w-fit">
+            {[
+              { id: 'classrooms' as const, label: `ห้องเรียน (${yearClassrooms.length})` },
+              { id: 'grades' as const, label: `ระดับชั้น (${yearGrades.length})` },
+              { id: 'years' as const, label: `ปีการศึกษา (${db.academicYears.length})` },
+            ].map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setStructureSubTab(st.id)}
+                className={`flex-1 sm:flex-none min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold transition ${
+                  structureSubTab === st.id
+                    ? 'bg-indigo-700 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+
+          {/* 2A. CLASSROOMS SUB-TAB */}
+          {structureSubTab === 'classrooms' && (
+            <Card padding="md" className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <CardTitle className="flex items-center gap-2">
+                  <Building2 className="w-5 h-5 text-indigo-700" />
+                  รายการห้องเรียนปีการศึกษา {selectedYear?.yearLabel ?? '-'} ({filteredClassrooms.length} ห้อง)
+                </CardTitle>
+                <div className="flex flex-wrap gap-2">
+                  <div className="relative flex-1 sm:flex-none">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                    <input
+                      value={classroomSearch}
+                      onChange={(e) => {
+                        setClassroomSearch(e.target.value);
+                        setClassroomPage(1);
+                      }}
+                      placeholder="ค้นหาห้อง หรือรหัส..."
+                      className="w-full sm:w-48 pl-9 pr-3 py-2 min-h-[40px] rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <select
+                    value={classroomGradeFilter}
+                    onChange={(e) => {
+                      setClassroomGradeFilter(e.target.value);
+                      setClassroomPage(1);
+                    }}
+                    aria-label="กรองตามระดับชั้น"
+                    className="px-3 py-2 min-h-[40px] rounded-xl border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="all">ทุกระดับชั้น</option>
+                    {yearGrades.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
-              {/* Category Filter Tabs */}
-              <div className="flex rounded-xl bg-slate-100 p-1 text-xs font-semibold">
+              {classroomSuccess && (
+                <AlertBanner
+                  variant="success"
+                  description={classroomSuccess}
+                  onClose={() => setClassroomSuccess('')}
+                />
+              )}
+
+              {filteredClassrooms.length === 0 ? (
+                <EmptyState
+                  icon={<Building2 className="w-7 h-7" />}
+                  title={`ไม่พบห้องเรียนในปีการศึกษา ${selectedYear?.yearLabel ?? '-'}`}
+                  description="ลองเปลี่ยนคำค้นหา หรือกดปุ่มเพิ่มห้องเรียนเพื่อสร้างห้องใหม่"
+                  action={
+                    !isSelectedYearArchived ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => setShowAddClassroomModal(true)}
+                        leftIcon={<Plus className="w-4 h-4" />}
+                      >
+                        เพิ่มห้องเรียน
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <>
+                  {/* Mobile Card List */}
+                  <div className="md:hidden space-y-2.5">
+                    {pagedClassrooms.map((c) => {
+                      const yr = db.academicYears.find((y) => y.id === c.academicYearId);
+                      const isHighlighted = highlightedClassroomId === c.id;
+                      return (
+                        <div
+                          key={c.id}
+                          className={`p-3.5 rounded-2xl border space-y-2.5 ${
+                            isHighlighted
+                              ? 'border-amber-300 bg-amber-50/70'
+                              : 'border-slate-200 bg-slate-50/50'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-base text-slate-900">{c.roomName}</span>
+                                <span className="font-mono text-xs text-slate-500">ห้อง {c.roomNumber}</span>
+                              </div>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                ปีการศึกษา {yr?.yearLabel ?? '-'} • รหัส{' '}
+                                <span className="font-mono font-semibold text-blue-700">{c.joinCode}</span>
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isSelectedYearArchived}
+                              onClick={() => onToggleClassroomActive(c.id)}
+                              className={`min-h-[36px] text-xs px-3 py-1 rounded-full font-semibold shrink-0 disabled:opacity-50 ${
+                                c.isActive
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-slate-100 text-slate-500 border border-slate-200'
+                              }`}
+                            >
+                              {c.isActive ? 'เปิดใช้งาน' : 'ปิดใช้งาน'}
+                            </button>
+                          </div>
+                          <div className="flex justify-end">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={isSelectedYearArchived}
+                              onClick={() => openEditClassroomModal(c)}
+                              leftIcon={<Edit3 className="w-3.5 h-3.5" />}
+                            >
+                              แก้ไขห้องเรียน
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop Table */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-sm text-left">
+                      <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
+                        <tr>
+                          <th className="px-3.5 py-2.5 rounded-l-xl">ห้องเรียน</th>
+                          <th className="px-3.5 py-2.5">ปีการศึกษา</th>
+                          <th className="px-3.5 py-2.5">เลขห้อง</th>
+                          <th className="px-3.5 py-2.5">รหัสเข้าห้อง</th>
+                          <th className="px-3.5 py-2.5">สถานะ</th>
+                          <th className="px-3.5 py-2.5 rounded-r-xl text-right">จัดการ</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {pagedClassrooms.map((c) => {
+                          const yr = db.academicYears.find((y) => y.id === c.academicYearId);
+                          const isHighlighted = highlightedClassroomId === c.id;
+                          return (
+                            <tr
+                              key={c.id}
+                              className={isHighlighted ? 'bg-amber-50/70 transition-colors' : ''}
+                            >
+                              <td className="px-3.5 py-2.5 font-bold text-slate-900">{c.roomName}</td>
+                              <td className="px-3.5 py-2.5 text-slate-600">{yr?.yearLabel ?? '-'}</td>
+                              <td className="px-3.5 py-2.5 font-mono text-xs text-slate-600">
+                                {c.roomNumber}
+                              </td>
+                              <td className="px-3.5 py-2.5 font-mono text-xs font-semibold text-blue-700">
+                                {c.joinCode}
+                              </td>
+                              <td className="px-3.5 py-2.5">
+                                <button
+                                  type="button"
+                                  disabled={isSelectedYearArchived}
+                                  onClick={() => onToggleClassroomActive(c.id)}
+                                  className={`text-xs px-2.5 py-1 rounded-full font-semibold disabled:opacity-50 ${
+                                    c.isActive
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : 'bg-slate-100 text-slate-500'
+                                  }`}
+                                >
+                                  {c.isActive ? 'เปิดใช้งาน' : 'ปิดใช้งาน'}
+                                </button>
+                              </td>
+                              <td className="px-3.5 py-2.5 text-right">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={isSelectedYearArchived}
+                                  onClick={() => openEditClassroomModal(c)}
+                                  leftIcon={<Edit3 className="w-3.5 h-3.5" />}
+                                >
+                                  แก้ไข
+                                </Button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <PaginationBar
+                    page={classroomPage}
+                    totalItems={filteredClassrooms.length}
+                    onPageChange={setClassroomPage}
+                  />
+                </>
+              )}
+            </Card>
+          )}
+
+          {/* 2B. GRADES SUB-TAB */}
+          {structureSubTab === 'grades' && (
+            <Card padding="md" className="space-y-4">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Layers className="w-5 h-5 text-indigo-700" />
+                  ระดับชั้น (ปีการศึกษา {selectedYear?.yearLabel})
+                </CardTitle>
+                <CardDescription>
+                  คลิกที่ป้ายระดับชั้นเพื่อเปิด/ปิดการใช้งาน หรือเพิ่มระดับชั้นใหม่ในหมวดที่ต้องการ
+                </CardDescription>
+              </CardHeader>
+
+              <div className="flex rounded-xl bg-slate-100 p-1 text-xs font-semibold max-w-md">
                 {[
                   { id: 'kindergarten' as const, label: 'อนุบาล' },
                   { id: 'primary' as const, label: 'ประถมศึกษา' },
@@ -745,7 +1181,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       setSelectedGradeCategory(cat.id);
                       setGradeFeedback(null);
                     }}
-                    className={`flex-1 py-1.5 rounded-lg transition ${
+                    className={`flex-1 min-h-[38px] py-1.5 rounded-lg transition ${
                       selectedGradeCategory === cat.id
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -756,23 +1192,30 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 ))}
               </div>
 
-              {/* Filtered Grades List */}
               {filteredGrades.length === 0 ? (
-                <p className="text-xs text-slate-500 py-2">
-                  ยังไม่มีระดับชั้นในประเภทนี้ สามารถเพิ่มได้ด้านล่าง
-                </p>
+                <EmptyState
+                  title="ยังไม่มีระดับชั้นในประเภทนี้"
+                  description="สามารถเพิ่มระดับชั้นใหม่ได้จากแบบฟอร์มด้านล่าง"
+                />
               ) : (
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   {filteredGrades.map((g) => (
                     <button
                       key={g.id}
                       type="button"
-                      onClick={() => onToggleGradeActive(g.id)}
+                      disabled={isSelectedYearArchived}
+                      onClick={() => {
+                        onToggleGradeActive(g.id);
+                        setGradeFeedback({
+                          type: 'ok',
+                          text: `${g.isActive ? 'ปิดการใช้งาน' : 'เปิดการใช้งาน'}ระดับชั้น ${g.name} แล้ว`,
+                        });
+                      }}
                       title="คลิกเพื่อเปิด/ปิดการใช้งานระดับชั้นนี้"
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                      className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold border transition disabled:opacity-50 ${
                         g.isActive
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                          : 'bg-slate-100 text-slate-400 border-slate-200 line-through'
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                          : 'bg-slate-100 text-slate-400 border-slate-200 line-through hover:bg-slate-200'
                       }`}
                     >
                       {g.name}
@@ -781,8 +1224,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </div>
               )}
 
-              {/* Add Grade in Active Category */}
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2 max-w-md pt-2 border-t border-slate-100">
                 <input
                   value={newGradeName}
                   onChange={(e) => {
@@ -796,10 +1238,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         ? 'เช่น ป.1, ป.2'
                         : 'เช่น ม.2, ม.3'
                   }
-                  className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  className="flex-1 px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 text-sm"
                 />
-                <button
-                  type="button"
+                <Button
+                  variant="primary"
+                  size="md"
+                  disabled={isSelectedYearArchived}
                   onClick={() => {
                     setGradeFeedback(null);
                     const res = onAddGrade(
@@ -817,309 +1261,171 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     });
                     setNewGradeName('');
                   }}
-                  disabled={isSelectedYearArchived}
-                  className="px-3.5 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-40 text-white text-xs font-semibold shrink-0"
+                  leftIcon={<Plus className="w-4 h-4" />}
                 >
                   เพิ่มชั้น
-                </button>
+                </Button>
               </div>
 
               {gradeFeedback && (
-                <p
-                  className={`text-xs font-medium ${
-                    gradeFeedback.type === 'ok' ? 'text-emerald-700' : 'text-rose-600'
-                  }`}
-                >
-                  {gradeFeedback.text}
-                </p>
+                <AlertBanner
+                  variant={gradeFeedback.type === 'ok' ? 'success' : 'error'}
+                  description={gradeFeedback.text}
+                  onClose={() => setGradeFeedback(null)}
+                />
               )}
-            </div>
+            </Card>
+          )}
 
-            {/* Classrooms Creation Card with Summary Preview */}
-            <form
-              onSubmit={handleAddClassroomSubmit}
-              className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-3"
-            >
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-indigo-700" /> เพิ่มห้องเรียน
-              </h2>
+          {/* 2C. ACADEMIC YEARS SUB-TAB */}
+          {structureSubTab === 'years' && (
+            <Card padding="md" className="space-y-4">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Calendar className="w-5 h-5 text-indigo-700" />
+                  ปีการศึกษา (ตั้งปีหลัก / Archive / ลบ)
+                </CardTitle>
+                <CardDescription>
+                  คลิกที่ปีการศึกษาเพื่อสลับดูข้อมูล หรือตั้งค่าปีหลักและ Archive
+                </CardDescription>
+              </CardHeader>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    ปีการศึกษา
-                  </label>
-                  <select
-                    value={roomYearId}
-                    onChange={(e) => {
-                      setRoomYearId(e.target.value);
-                      setClassroomError('');
-                    }}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+              {yearFeedback && (
+                <AlertBanner
+                  variant={yearFeedback.type === 'ok' ? 'success' : 'error'}
+                  description={yearFeedback.text}
+                  onClose={() => setYearFeedback(null)}
+                />
+              )}
+
+              <div className="space-y-2.5">
+                {db.academicYears.map((y) => (
+                  <div
+                    key={y.id}
+                    className={`flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl border text-xs ${
+                      y.id === selectedYear?.id
+                        ? 'border-indigo-300 bg-indigo-50/50'
+                        : 'border-slate-200 bg-slate-50/60'
+                    }`}
                   >
-                    {db.academicYears.map((y) => (
-                      <option key={y.id} value={y.id}>
-                        ปี {y.yearLabel}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    ระดับชั้น
-                  </label>
-                  <select
-                    value={roomGradeId}
-                    onChange={(e) => {
-                      setRoomGradeId(e.target.value);
-                      setClassroomError('');
-                    }}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
-                  >
-                    {activeGrades.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">เลขห้อง</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={roomNumber}
-                    onChange={(e) => {
-                      setRoomNumber(e.target.value);
-                      setClassroomError('');
-                    }}
-                    placeholder="เช่น 1, 2"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    รหัสเข้าห้องเรียน
-                  </label>
-                  <input
-                    value={joinCode}
-                    onChange={(e) => {
-                      setJoinCode(e.target.value);
-                      setClassroomError('');
-                    }}
-                    placeholder="เช่น MATH-P5C"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm uppercase font-mono"
-                  />
-                </div>
-              </div>
-
-              {/* Live Summary Preview */}
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs space-y-0.5">
-                <div className="font-bold text-slate-900">
-                  กำลังสร้างห้องเรียน {previewRoomName} ปีการศึกษา{' '}
-                  {selectedRoomYear?.yearLabel ?? '-'}
-                </div>
-                <div className="text-slate-600 font-mono">
-                  รหัสเข้าห้องเรียน: {joinCode.trim().toUpperCase() || '-'}
-                </div>
-              </div>
-
-              {classroomError && (
-                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
-                  {classroomError}
-                </div>
-              )}
-
-              {classroomSuccess && (
-                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{classroomSuccess}</span>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={isSavingClassroom}
-                className="px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5"
-              >
-                <Plus className="w-4 h-4" />
-                {isSavingClassroom ? 'กำลังตรวจสอบและบันทึก...' : 'เพิ่มห้องเรียน'}
-              </button>
-            </form>
-          </div>
-
-          {/* Grouped Classroom List Table (Scoped to Selected Academic Year) */}
-          <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-indigo-700" /> รายการห้องเรียนปีการศึกษา{' '}
-                {selectedYear?.yearLabel ?? '-'} ({yearClassrooms.length} ห้อง)
-              </h2>
-            </div>
-
-            {yearClassrooms.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-300 p-7 text-center text-xs text-slate-500">
-                ยังไม่มีห้องเรียนในปีการศึกษา {selectedYear?.yearLabel ?? '-'}
-              </div>
-            ) : (
-            <>
-            {/* Mobile Card List */}
-            <div className="md:hidden space-y-2.5">
-              {yearClassrooms
-                .slice()
-                .sort((a, b) => {
-                  const ga = yearGrades.find((g) => g.id === a.gradeId)?.orderIndex ?? 99;
-                  const gb = yearGrades.find((g) => g.id === b.gradeId)?.orderIndex ?? 99;
-                  return ga - gb || a.roomNumber - b.roomNumber;
-                })
-                .map((c) => {
-                  const yr = db.academicYears.find((y) => y.id === c.academicYearId);
-                  const isHighlighted = highlightedClassroomId === c.id;
-                  return (
-                    <div
-                      key={c.id}
-                      className={`p-3.5 rounded-2xl border space-y-2.5 ${
-                        isHighlighted
-                          ? 'border-amber-300 bg-amber-50/70'
-                          : 'border-slate-200 bg-slate-50/50'
-                      }`}
+                    <button
+                      type="button"
+                      onClick={() => handleSelectYear(y.id)}
+                      className="font-bold text-sm text-slate-900 text-left flex flex-wrap items-center gap-2 min-h-[36px]"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-base text-slate-900">{c.roomName}</span>
-                            <span className="font-mono text-xs text-slate-500">ห้อง {c.roomNumber}</span>
-                          </div>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            ปีการศึกษา {yr?.yearLabel ?? '-'} • รหัส{' '}
-                            <span className="font-mono font-semibold text-blue-700">{c.joinCode}</span>
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => onToggleClassroomActive(c.id)}
-                          className={`text-xs px-2.5 py-1 rounded-full font-semibold shrink-0 ${
-                            c.isActive
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-slate-100 text-slate-500'
-                          }`}
+                      <span>ปีการศึกษา {y.yearLabel}</span>
+                      {y.isActive && <Badge variant="success" size="sm">ปีหลัก</Badge>}
+                      {y.status === 'archived' && <Badge variant="warning" size="sm">Archived</Badge>}
+                      {y.id === selectedYear?.id && <Badge variant="primary" size="sm">กำลังดู</Badge>}
+                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      {!y.isActive && y.status !== 'archived' && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            onSetActiveAcademicYear(y.id);
+                            setYearFeedback({
+                              type: 'ok',
+                              text: `ตั้งปีการศึกษา ${y.yearLabel} เป็นปีหลักแล้ว`,
+                            });
+                          }}
                         >
-                          {c.isActive ? 'เปิดใช้งาน' : 'ปิดใช้งาน'}
-                        </button>
-                      </div>
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => openEditClassroomModal(c)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                          ตั้งเป็นปีหลัก
+                        </Button>
+                      )}
+                      {!y.isActive && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            if (y.status === 'archived') {
+                              const res = onToggleArchiveAcademicYear(y.id);
+                              if (!res.ok) {
+                                setYearFeedback({ type: 'err', text: res.error ?? 'ดำเนินการไม่สำเร็จ' });
+                              } else {
+                                setYearFeedback({
+                                  type: 'ok',
+                                  text: `กู้คืนปีการศึกษา ${y.yearLabel} แล้ว`,
+                                });
+                              }
+                            } else {
+                              setArchiveYearTargetId(y.id);
+                            }
+                          }}
                         >
-                          <Edit3 className="w-3.5 h-3.5" /> แก้ไขห้องเรียน
-                        </button>
-                      </div>
+                          {y.status === 'archived' ? 'กู้คืน' : 'Archive'}
+                        </Button>
+                      )}
+                      {!y.isActive && (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          onClick={() => setDeleteYearTargetId(y.id)}
+                        >
+                          ลบ
+                        </Button>
+                      )}
                     </div>
-                  );
-                })}
-            </div>
+                  </div>
+                ))}
+              </div>
 
-            {/* Desktop Table */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-sm text-left">
-                <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
-                  <tr>
-                    <th className="px-3.5 py-2.5 rounded-l-xl">ห้องเรียน</th>
-                    <th className="px-3.5 py-2.5">ปีการศึกษา</th>
-                    <th className="px-3.5 py-2.5">เลขห้อง</th>
-                    <th className="px-3.5 py-2.5">รหัสเข้าห้อง</th>
-                    <th className="px-3.5 py-2.5">สถานะ</th>
-                    <th className="px-3.5 py-2.5 rounded-r-xl text-right">จัดการ</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {yearClassrooms
-                    .slice()
-                    .sort((a, b) => {
-                      const ga = yearGrades.find((g) => g.id === a.gradeId)?.orderIndex ?? 99;
-                      const gb = yearGrades.find((g) => g.id === b.gradeId)?.orderIndex ?? 99;
-                      return ga - gb || a.roomNumber - b.roomNumber;
-                    })
-                    .map((c) => {
-                      const yr = db.academicYears.find((y) => y.id === c.academicYearId);
-                      const isHighlighted = highlightedClassroomId === c.id;
-                      return (
-                        <tr
-                          key={c.id}
-                          className={isHighlighted ? 'bg-amber-50/70 transition-colors' : ''}
-                        >
-                          <td className="px-3.5 py-2.5 font-bold text-slate-900">{c.roomName}</td>
-                          <td className="px-3.5 py-2.5 text-slate-600">{yr?.yearLabel ?? '-'}</td>
-                          <td className="px-3.5 py-2.5 font-mono text-xs text-slate-600">
-                            {c.roomNumber}
-                          </td>
-                          <td className="px-3.5 py-2.5 font-mono text-xs font-semibold text-blue-700">
-                            {c.joinCode}
-                          </td>
-                          <td className="px-3.5 py-2.5">
-                            <button
-                              type="button"
-                              onClick={() => onToggleClassroomActive(c.id)}
-                              className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${
-                                c.isActive
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-slate-100 text-slate-500'
-                              }`}
-                            >
-                              {c.isActive ? 'เปิดใช้งาน' : 'ปิดใช้งาน'}
-                            </button>
-                          </td>
-                          <td className="px-3.5 py-2.5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => openEditClassroomModal(c)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" /> แก้ไข
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                </tbody>
-              </table>
-            </div>
-            </>
-            )}
-          </div>
-
-          <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs flex items-center justify-between gap-4">
-            <div>
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <RotateCcw className="w-5 h-5 text-rose-600" /> รีเซ็ตข้อมูลทดสอบ
-              </h2>
-              <p className="text-xs text-slate-600">
-                ล้างข้อมูลที่แก้ไขในเครื่องนี้และกลับไปใช้ชุดข้อมูลตัวอย่างเริ่มต้น
-              </p>
-            </div>
-            <button
-              onClick={() => setShowResetConfirm(true)}
-              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shrink-0"
-            >
-              รีเซ็ตข้อมูล
-            </button>
-          </div>
+              <div className="flex flex-col sm:flex-row gap-2 max-w-md pt-2 border-t border-slate-100">
+                <input
+                  value={newYear}
+                  onChange={(e) => {
+                    setNewYear(e.target.value);
+                    setYearFeedback(null);
+                  }}
+                  placeholder="เพิ่มปีการศึกษา เช่น 2570"
+                  className="flex-1 px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 text-sm"
+                />
+                <Button
+                  variant="primary"
+                  size="md"
+                  onClick={() => {
+                    if (!newYear.trim()) {
+                      setYearFeedback({ type: 'err', text: 'กรุณากรอกปีการศึกษา' });
+                      return;
+                    }
+                    const res = onAddAcademicYear(newYear);
+                    if (!res.ok) {
+                      setYearFeedback({ type: 'err', text: res.error ?? 'เพิ่มปีการศึกษาไม่สำเร็จ' });
+                      return;
+                    }
+                    setYearFeedback({
+                      type: 'ok',
+                      text: `เพิ่มปีการศึกษา ${newYear.trim()} เรียบร้อยแล้ว`,
+                    });
+                    setNewYear('');
+                  }}
+                  leftIcon={<Plus className="w-4 h-4" />}
+                >
+                  เพิ่มปีการศึกษา
+                </Button>
+              </div>
+            </Card>
+          )}
         </div>
       )}
 
+      {/* 3. PEOPLE TAB */}
       {tab === 'people' && (
         <div className="space-y-4">
-          <div className="flex gap-2 bg-white p-1.5 rounded-2xl border border-slate-200 w-fit">
+          <PageHeader
+            title="บุคลากรและนักเรียน"
+            description={`จัดการรายชื่อ การย้ายห้อง และสิทธิ์การสอนในปีการศึกษา ${selectedYear?.yearLabel ?? '-'}`}
+          />
+
+          <div className="flex flex-wrap gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200 w-full sm:w-fit">
             <button
               type="button"
               onClick={() => setPeopleSubTab('students')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition ${
-                peopleSubTab === 'students' ? 'bg-slate-900 text-white' : 'text-slate-600'
+              className={`flex-1 sm:flex-none min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold transition ${
+                peopleSubTab === 'students'
+                  ? 'bg-indigo-700 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               นักเรียน & การลงทะเบียน ({filteredStudents.length})
@@ -1127,374 +1433,601 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <button
               type="button"
               onClick={() => setPeopleSubTab('teachers')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition ${
-                peopleSubTab === 'teachers' ? 'bg-slate-900 text-white' : 'text-slate-600'
+              className={`flex-1 sm:flex-none min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold transition ${
+                peopleSubTab === 'teachers'
+                  ? 'bg-indigo-700 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               ครู & การมอบหมาย ({db.teachers.length})
             </button>
           </div>
-        </div>
-      )}
 
-      {tab === 'people' && peopleSubTab === 'teachers' && (
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-5">
-          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            <UserPlus className="w-5 h-5 text-indigo-700" /> กำหนดสิทธิ์ระดับชั้นและห้องเรียนให้ครู
-          </h2>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!teacherName.trim()) return;
-              onAddTeacher(teacherName, [], []);
-              setTeacherName('');
-            }}
-            className="flex flex-wrap gap-2 items-center"
-          >
-            <input
-              value={teacherName}
-              onChange={(e) => setTeacherName(e.target.value)}
-              placeholder="ชื่อคุณครูใหม่..."
-              className="flex-1 min-w-48 px-3 py-2 rounded-xl border border-slate-300 text-sm"
-            />
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-semibold"
-            >
-              สร้างบัญชีครู
-            </button>
-          </form>
-
-          <div className="divide-y divide-slate-100 space-y-4">
-            {db.teachers.map((t) => {
-              const yearAssign = getTeacherAssignmentForYear(t, selectedYear?.id ?? '');
-              return (
-              <div key={t.id} className="pt-4 first:pt-0 space-y-2.5">
-                <div className="font-bold text-sm text-slate-900">
-                  {t.fullName}{' '}
-                  <span className="text-xs font-normal text-slate-500">
-                    (สิทธิ์ปีการศึกษา {selectedYear?.yearLabel})
-                  </span>
-                </div>
-
-                <div>
-                  <div className="text-[11px] font-semibold text-slate-500 mb-1">
-                    1) ระดับชั้นที่สร้างบทเรียนได้ (ปี {selectedYear?.yearLabel}):
-                  </div>
-                  {activeGrades.length === 0 ? (
-                    <p className="text-xs text-slate-400">ยังไม่มีระดับชั้นที่เปิดใช้งานในปีนี้</p>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {activeGrades.map((g) => {
-                        const hasGrade = yearAssign.assignedGradeIds.includes(g.id);
-                        return (
-                          <button
-                            key={g.id}
-                            type="button"
-                            disabled={isSelectedYearArchived}
-                            onClick={() => {
-                              const nextGrades = hasGrade
-                                ? yearAssign.assignedGradeIds.filter((id) => id !== g.id)
-                                : [...yearAssign.assignedGradeIds, g.id];
-                              onUpdateTeacherAssignments(
-                                t.id,
-                                selectedYear?.id ?? '',
-                                nextGrades,
-                                yearAssign.assignedClassroomIds
-                              );
-                            }}
-                            className={`text-xs px-2.5 py-1 rounded-lg border ${
-                              hasGrade
-                                ? 'bg-slate-900 text-white border-slate-900 font-semibold'
-                                : 'bg-white text-slate-600 border-slate-200'
-                            }`}
-                          >
-                            {g.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <div className="text-[11px] font-semibold text-slate-500 mb-1">
-                    2) ห้องเรียนที่รับผิดชอบ (ปี {selectedYear?.yearLabel}):
-                  </div>
-                  {yearClassrooms.length === 0 ? (
-                    <p className="text-xs text-slate-400">ยังไม่มีห้องเรียนในปีนี้</p>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {yearClassrooms.map((c) => {
-                        const hasRoom = yearAssign.assignedClassroomIds.includes(c.id);
-                        return (
-                          <button
-                            key={c.id}
-                            type="button"
-                            disabled={isSelectedYearArchived}
-                            onClick={() => {
-                              const nextRooms = hasRoom
-                                ? yearAssign.assignedClassroomIds.filter((id) => id !== c.id)
-                                : [...yearAssign.assignedClassroomIds, c.id];
-                              onUpdateTeacherAssignments(
-                                t.id,
-                                selectedYear?.id ?? '',
-                                yearAssign.assignedGradeIds,
-                                nextRooms
-                              );
-                            }}
-                            className={`text-xs px-2.5 py-1 rounded-lg border ${
-                              hasRoom
-                                ? 'bg-indigo-50 text-indigo-700 border-indigo-300 font-semibold'
-                                : 'bg-white text-slate-500 border-slate-200'
-                            }`}
-                          >
-                            {c.roomName}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+          {peopleSubTab === 'teachers' && (
+            <Card padding="md" className="space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <CardTitle className="flex items-center gap-2">
+                  <UserPlus className="w-5 h-5 text-indigo-700" />
+                  กำหนดสิทธิ์ระดับชั้นและห้องเรียนให้ครู
+                </CardTitle>
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                  <input
+                    value={teacherSearch}
+                    onChange={(e) => {
+                      setTeacherSearch(e.target.value);
+                      setTeacherPage(1);
+                    }}
+                    placeholder="ค้นหาชื่อครู..."
+                    className="w-full sm:w-56 pl-9 pr-3 py-2 min-h-[40px] rounded-xl border border-slate-300 text-sm"
+                  />
                 </div>
               </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
-      {tab === 'people' && peopleSubTab === 'students' && (
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <Users className="w-5 h-5 text-indigo-700" /> จัดการนักเรียน ย้ายห้อง และสถานะบัญชี
-            </h2>
-            <div className="flex flex-wrap gap-2">
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                <input
-                  value={stuSearch}
-                  onChange={(e) => setStuSearch(e.target.value)}
-                  placeholder="ค้นหารหัส/ชื่อ..."
-                  className="pl-9 pr-3 py-1.5 rounded-xl border border-slate-300 text-sm"
+              {teacherFeedback && (
+                <AlertBanner
+                  variant={teacherFeedback.type === 'ok' ? 'success' : 'error'}
+                  description={teacherFeedback.text}
+                  onClose={() => setTeacherFeedback(null)}
                 />
-              </div>
-              <select
-                value={stuGradeFilter}
-                onChange={(e) => setStuGradeFilter(e.target.value)}
-                className="px-3 py-1.5 rounded-xl border border-slate-300 text-sm bg-white"
+              )}
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!teacherName.trim()) {
+                    setTeacherFeedback({ type: 'err', text: 'กรุณากรอกชื่อคุณครู' });
+                    return;
+                  }
+                  if (modeLabel === 'Supabase' && (!teacherEmail.trim() || teacherPassword.length < 12)) {
+                    setTeacherFeedback({ type: 'err', text: 'กรอกอีเมลและรหัสผ่านอย่างน้อย 12 ตัวอักษร' });
+                    return;
+                  }
+                  try {
+                    await onAddTeacher(teacherName.trim(), [], [], modeLabel === 'Supabase' ? { email: teacherEmail, password: teacherPassword } : undefined);
+                    setTeacherFeedback({ type: 'ok', text: `สร้างบัญชีครู "${teacherName.trim()}" เรียบร้อยแล้ว` });
+                    setTeacherName(''); setTeacherEmail(''); setTeacherPassword('');
+                  } catch (error) {
+                    setTeacherFeedback({ type: 'err', text: error instanceof Error ? error.message : 'สร้างบัญชีครูไม่สำเร็จ' });
+                  }
+                }}
+                className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center"
               >
-                <option value="all">ทุกระดับชั้น</option>
-                {activeGrades.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+                <input
+                  value={teacherName}
+                  onChange={(e) => {
+                    setTeacherName(e.target.value);
+                    setTeacherFeedback(null);
+                  }}
+                  placeholder="ชื่อคุณครูใหม่..."
+                  className="flex-1 min-w-48 px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 text-sm"
+                />
+                {modeLabel === 'Supabase' && <>
+                  <input type="email" required autoComplete="off" value={teacherEmail} onChange={(e) => setTeacherEmail(e.target.value)} placeholder="อีเมลบัญชีครู" className="flex-1 min-w-48 px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 text-sm" />
+                  <input type="password" required minLength={12} autoComplete="new-password" value={teacherPassword} onChange={(e) => setTeacherPassword(e.target.value)} placeholder="รหัสผ่านชั่วคราว (12+ ตัว)" className="flex-1 min-w-48 px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 text-sm" />
+                </>}
+                <Button type="submit" variant="primary" size="md" leftIcon={<UserPlus className="w-4 h-4" />}>
+                  สร้างบัญชีครู
+                </Button>
+              </form>
 
-          <div className="overflow-x-auto">
-            {filteredStudents.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-300 p-7 text-center text-xs text-slate-500">
-                ยังไม่มีนักเรียนลงทะเบียนในปีการศึกษา {selectedYear?.yearLabel ?? '-'}
-              </div>
-            ) : (
-            <>
-            {/* Mobile Card List */}
-            <div className="md:hidden space-y-2.5">
-              {filteredStudents.map(({ student: stu, enrollment }) => (
-                <div
-                  key={stu.id}
-                  className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-900">
-                      {stu.firstName} {stu.lastName}
-                    </span>
-                    <span className="font-mono text-xs text-slate-500 bg-white px-2 py-0.5 rounded-lg border border-slate-200">
-                      {stu.studentCode}
-                    </span>
+              {filteredTeachers.length === 0 ? (
+                <EmptyState
+                  icon={<Users className="w-7 h-7" />}
+                  title="ไม่พบรายชื่อครู"
+                  description="ลองค้นหาด้วยคำอื่น หรือสร้างบัญชีครูใหม่ด้านบน"
+                />
+              ) : (
+                <>
+                  <div className="divide-y divide-slate-100 space-y-4">
+                    {pagedTeachers.map((t) => {
+                      const yearAssign = getTeacherAssignmentForYear(t, selectedYear?.id ?? '');
+                      return (
+                        <div key={t.id} className="pt-4 first:pt-0 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-bold text-sm text-slate-900">
+                              {t.fullName}{' '}
+                              <span className="text-xs font-normal text-slate-500">
+                                (สิทธิ์ปีการศึกษา {selectedYear?.yearLabel})
+                              </span>
+                            </div>
+                            <Badge variant="neutral" size="sm">
+                              {yearAssign.assignedGradeIds.length} ระดับชั้น •{' '}
+                              {yearAssign.assignedClassroomIds.length} ห้อง
+                            </Badge>
+                          </div>
+
+                          <div>
+                            <div className="text-[11px] font-semibold text-slate-500 mb-1.5">
+                              1) ระดับชั้นที่สร้างบทเรียนได้ (ปี {selectedYear?.yearLabel}):
+                            </div>
+                            {activeGrades.length === 0 ? (
+                              <p className="text-xs text-slate-500">ยังไม่มีระดับชั้นที่เปิดใช้งานในปีนี้</p>
+                            ) : (
+                              <div className="flex flex-wrap gap-1.5">
+                                {activeGrades.map((g) => {
+                                  const hasGrade = yearAssign.assignedGradeIds.includes(g.id);
+                                  return (
+                                    <button
+                                      key={g.id}
+                                      type="button"
+                                      disabled={isSelectedYearArchived}
+                                      onClick={() => {
+                                        const nextGrades = hasGrade
+                                          ? yearAssign.assignedGradeIds.filter((id) => id !== g.id)
+                                          : [...yearAssign.assignedGradeIds, g.id];
+                                        onUpdateTeacherAssignments(
+                                          t.id,
+                                          selectedYear?.id ?? '',
+                                          nextGrades,
+                                          yearAssign.assignedClassroomIds
+                                        );
+                                      }}
+                                      className={`min-h-[36px] text-xs px-3 py-1.5 rounded-lg border transition disabled:opacity-50 ${
+                                        hasGrade
+                                          ? 'bg-slate-900 text-white border-slate-900 font-semibold'
+                                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                                      }`}
+                                    >
+                                      {g.name}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+
+                          <div>
+                            <div className="text-[11px] font-semibold text-slate-500 mb-1.5">
+                              2) ห้องเรียนที่รับผิดชอบ (ปี {selectedYear?.yearLabel}):
+                            </div>
+                            {yearClassrooms.length === 0 ? (
+                              <p className="text-xs text-slate-500">ยังไม่มีห้องเรียนในปีนี้</p>
+                            ) : (
+                              <div className="flex flex-wrap gap-1.5">
+                                {yearClassrooms.map((c) => {
+                                  const hasRoom = yearAssign.assignedClassroomIds.includes(c.id);
+                                  return (
+                                    <button
+                                      key={c.id}
+                                      type="button"
+                                      disabled={isSelectedYearArchived}
+                                      onClick={() => {
+                                        const nextRooms = hasRoom
+                                          ? yearAssign.assignedClassroomIds.filter((id) => id !== c.id)
+                                          : [...yearAssign.assignedClassroomIds, c.id];
+                                        onUpdateTeacherAssignments(
+                                          t.id,
+                                          selectedYear?.id ?? '',
+                                          yearAssign.assignedGradeIds,
+                                          nextRooms
+                                        );
+                                      }}
+                                      className={`min-h-[36px] text-xs px-3 py-1.5 rounded-lg border transition disabled:opacity-50 ${
+                                        hasRoom
+                                          ? 'bg-indigo-50 text-indigo-700 border-indigo-300 font-semibold'
+                                          : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-50'
+                                      }`}
+                                    >
+                                      {c.roomName}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[11px] text-slate-500 mb-1">
-                        ห้องเรียน (ปี {selectedYear?.yearLabel})
-                      </label>
-                      <select
-                        disabled={isSelectedYearArchived}
-                        value={enrollment.classroomId}
-                        onChange={(e) =>
-                          onTransferOrUpdateStudent(stu.id, {
-                            classroomId: e.target.value,
-                            academicYearId: selectedYear?.id,
-                          })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs bg-white disabled:opacity-50"
-                      >
-                        {yearClassrooms.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.roomName}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-slate-500 mb-1">สถานะ</label>
-                      <select
-                        disabled={isSelectedYearArchived}
-                        value={enrollment.status}
-                        onChange={(e) =>
-                          onTransferOrUpdateStudent(stu.id, {
-                            status: e.target.value as StudentStatus,
-                            academicYearId: selectedYear?.id,
-                          })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs bg-white disabled:opacity-50"
-                      >
-                        <option value="active">ใช้งานอยู่</option>
-                        <option value="suspended">ระงับ</option>
-                        <option value="transferred">ย้ายห้อง/ย้ายออก</option>
-                      </select>
-                    </div>
+                  <PaginationBar
+                    page={teacherPage}
+                    totalItems={filteredTeachers.length}
+                    pageSize={6}
+                    onPageChange={setTeacherPage}
+                  />
+                </>
+              )}
+            </Card>
+          )}
+
+          {peopleSubTab === 'students' && (
+            <Card padding="md" className="space-y-4">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <CardTitle className="flex items-center gap-2">
+                  <Users className="w-5 h-5 text-indigo-700" />
+                  จัดการนักเรียน ย้ายห้อง และสถานะบัญชี
+                </CardTitle>
+                <div className="flex flex-wrap gap-2">
+                  <div className="relative flex-1 sm:flex-none">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                    <input
+                      value={stuSearch}
+                      onChange={(e) => {
+                        setStuSearch(e.target.value);
+                        setStuPage(1);
+                      }}
+                      placeholder="ค้นหารหัส/ชื่อ..."
+                      className="w-full sm:w-48 pl-9 pr-3 py-2 min-h-[40px] rounded-xl border border-slate-300 text-sm"
+                    />
                   </div>
+                  <select
+                    value={stuGradeFilter}
+                    onChange={(e) => {
+                      setStuGradeFilter(e.target.value);
+                      setStuPage(1);
+                    }}
+                    aria-label="กรองตามระดับชั้น"
+                    className="px-3 py-2 min-h-[40px] rounded-xl border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="all">ทุกระดับชั้น</option>
+                    {activeGrades.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={stuStatusFilter}
+                    onChange={(e) => {
+                      setStuStatusFilter(e.target.value as 'all' | StudentStatus);
+                      setStuPage(1);
+                    }}
+                    aria-label="กรองตามสถานะ"
+                    className="px-3 py-2 min-h-[40px] rounded-xl border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="all">ทุกสถานะ</option>
+                    <option value="active">ใช้งานอยู่</option>
+                    <option value="suspended">ระงับ</option>
+                    <option value="transferred">ย้ายห้อง/ย้ายออก</option>
+                  </select>
                 </div>
-              ))}
-            </div>
+              </div>
 
-            {/* Desktop Table */}
-            <table className="hidden md:table w-full text-sm text-left">
-              <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
-                <tr>
-                  <th className="px-3 py-2.5">รหัส</th>
-                  <th className="px-3 py-2.5">ชื่อ-นามสกุล</th>
-                  <th className="px-3 py-2.5">ห้องเรียน (ปี {selectedYear?.yearLabel})</th>
-                  <th className="px-3 py-2.5">สถานะ</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredStudents.map(({ student: stu, enrollment }) => (
-                  <tr key={stu.id}>
-                    <td className="px-3 py-2.5 font-mono text-xs text-slate-500">
-                      {stu.studentCode}
-                    </td>
-                    <td className="px-3 py-2.5 font-semibold text-slate-900">
-                      {stu.firstName} {stu.lastName}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <select
-                        disabled={isSelectedYearArchived}
-                        value={enrollment.classroomId}
-                        onChange={(e) =>
-                          onTransferOrUpdateStudent(stu.id, {
-                            classroomId: e.target.value,
-                            academicYearId: selectedYear?.id,
-                          })
-                        }
-                        className="px-2 py-1 rounded-lg border border-slate-300 text-xs bg-white disabled:opacity-50"
-                      >
-                        {yearClassrooms.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.roomName}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <select
-                        disabled={isSelectedYearArchived}
-                        value={enrollment.status}
-                        onChange={(e) =>
-                          onTransferOrUpdateStudent(stu.id, {
-                            status: e.target.value as StudentStatus,
-                            academicYearId: selectedYear?.id,
-                          })
-                        }
-                        className="px-2 py-1 rounded-lg border border-slate-300 text-xs bg-white disabled:opacity-50"
-                      >
-                        <option value="active">ใช้งานอยู่</option>
-                        <option value="suspended">ระงับ</option>
-                        <option value="transferred">ย้ายห้อง/ย้ายออก</option>
-                      </select>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            </>
-            )}
-          </div>
-        </div>
-      )}
+              {studentFeedback && (
+                <AlertBanner
+                  variant={studentFeedback.type === 'ok' ? 'success' : 'error'}
+                  description={studentFeedback.text}
+                  onClose={() => setStudentFeedback(null)}
+                />
+              )}
 
-      {tab === 'learning' && (
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-4">
-          <h2 className="text-base font-bold text-slate-900">
-            การจัดการเรียนรู้: บทเรียนและนโยบายเฉลย ปีการศึกษา {selectedYear?.yearLabel ?? '-'} (
-            {yearLessons.length} บท)
-          </h2>
-          {yearLessons.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 p-7 text-center text-xs text-slate-500">
-              ยังไม่มีบทเรียนในปีการศึกษา {selectedYear?.yearLabel ?? '-'}
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-100">
-              {yearLessons.map((les) => {
-                const targetLabel = les.publishToAllClassroomsInGrade
-                  ? `ทุกห้องใน ${les.gradeLabel}`
-                  : les.targetClassroomIds
-                      .map((cid) => yearClassrooms.find((c) => c.id === cid)?.roomName)
-                      .filter(Boolean)
-                      .join(', ') || '-';
-                return (
-                  <div key={les.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-semibold text-indigo-700">
-                        {les.gradeLabel} • บทที่ {les.chapterNumber} • {les.subject}
-                      </div>
-                      <div className="text-sm font-bold text-slate-900">{les.title}</div>
-                      <div className="text-xs text-slate-500">
-                        ห้องเป้าหมาย: {targetLabel} • {les.exercises.length} ข้อ
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <select
-                        disabled={isSelectedYearArchived}
-                        value={les.explanationPolicy}
-                        onChange={(e) =>
-                          onUpdateLessonExplanationPolicy(
-                            les.id,
-                            e.target.value as ExplanationPolicy
-                          )
-                        }
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white font-semibold disabled:opacity-50"
+              {filteredStudents.length === 0 ? (
+                <EmptyState
+                  icon={<Users className="w-7 h-7" />}
+                  title={`ไม่พบนักเรียนในปีการศึกษา ${selectedYear?.yearLabel ?? '-'}`}
+                  description="ลองปรับคำค้นหา หรือตัวกรองระดับชั้นและสถานะ"
+                />
+              ) : (
+                <>
+                  {/* Mobile Card List */}
+                  <div className="md:hidden space-y-2.5">
+                    {pagedStudents.map(({ student: stu, enrollment }) => (
+                      <div
+                        key={stu.id}
+                        className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2.5"
                       >
-                        <option value="answer_and_explanation">แสดงเฉลย + คำอธิบาย</option>
-                        <option value="answer_only">แสดงเฉพาะเฉลย</option>
-                        <option value="hidden">ซ่อนเฉลย</option>
-                      </select>
-                      <select
-                        disabled={isSelectedYearArchived}
-                        value={les.status}
-                        onChange={(e) =>
-                          onUpdateLessonStatus(les.id, e.target.value as LessonStatus)
-                        }
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white font-semibold disabled:opacity-50"
-                      >
-                        <option value="published">เผยแพร่</option>
-                        <option value="draft">ฉบับร่าง</option>
-                        <option value="archived">ปิดเผยแพร่</option>
-                      </select>
-                    </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900">
+                            {stu.firstName} {stu.lastName}
+                          </span>
+                          <Badge variant="neutral" size="sm" className="font-mono">
+                            {stu.studentCode}
+                          </Badge>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] text-slate-500 mb-1">
+                              ห้องเรียน (ปี {selectedYear?.yearLabel})
+                            </label>
+                            <select
+                              disabled={isSelectedYearArchived}
+                              value={enrollment.classroomId}
+                              onChange={(e) => {
+                                onTransferOrUpdateStudent(stu.id, {
+                                  classroomId: e.target.value,
+                                  academicYearId: selectedYear?.id,
+                                });
+                                setStudentFeedback({
+                                  type: 'ok',
+                                  text: `อัปเดตห้องเรียนของ ${stu.firstName} ${stu.lastName} เรียบร้อยแล้ว`,
+                                });
+                              }}
+                              className="w-full px-2.5 py-2 min-h-[40px] rounded-xl border border-slate-300 text-xs bg-white disabled:opacity-50"
+                            >
+                              {yearClassrooms.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.roomName}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-slate-500 mb-1">สถานะ</label>
+                            <select
+                              disabled={isSelectedYearArchived}
+                              value={enrollment.status}
+                              onChange={(e) => {
+                                const nextStatus = e.target.value as StudentStatus;
+                                if (nextStatus === 'suspended') {
+                                  setPendingSuspendStudent({
+                                    studentId: stu.id,
+                                    name: `${stu.firstName} ${stu.lastName}`,
+                                  });
+                                  return;
+                                }
+                                onTransferOrUpdateStudent(stu.id, {
+                                  status: nextStatus,
+                                  academicYearId: selectedYear?.id,
+                                });
+                                setStudentFeedback({
+                                  type: 'ok',
+                                  text: `อัปเดตสถานะของ ${stu.firstName} ${stu.lastName} เรียบร้อยแล้ว`,
+                                });
+                              }}
+                              className="w-full px-2.5 py-2 min-h-[40px] rounded-xl border border-slate-300 text-xs bg-white disabled:opacity-50"
+                            >
+                              <option value="active">ใช้งานอยู่</option>
+                              <option value="suspended">ระงับ</option>
+                              <option value="transferred">ย้ายห้อง/ย้ายออก</option>
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                );
-              })}
-            </div>
+
+                  {/* Desktop Table */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-sm text-left">
+                      <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
+                        <tr>
+                          <th className="px-3 py-2.5 rounded-l-xl">รหัส</th>
+                          <th className="px-3 py-2.5">ชื่อ-นามสกุล</th>
+                          <th className="px-3 py-2.5">ห้องเรียน (ปี {selectedYear?.yearLabel})</th>
+                          <th className="px-3 py-2.5 rounded-r-xl">สถานะ</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {pagedStudents.map(({ student: stu, enrollment }) => (
+                          <tr key={stu.id}>
+                            <td className="px-3 py-2.5 font-mono text-xs text-slate-500">
+                              {stu.studentCode}
+                            </td>
+                            <td className="px-3 py-2.5 font-semibold text-slate-900">
+                              {stu.firstName} {stu.lastName}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <select
+                                disabled={isSelectedYearArchived}
+                                value={enrollment.classroomId}
+                                onChange={(e) => {
+                                  onTransferOrUpdateStudent(stu.id, {
+                                    classroomId: e.target.value,
+                                    academicYearId: selectedYear?.id,
+                                  });
+                                  setStudentFeedback({
+                                    type: 'ok',
+                                    text: `อัปเดตห้องเรียนของ ${stu.firstName} ${stu.lastName} เรียบร้อยแล้ว`,
+                                  });
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white disabled:opacity-50"
+                              >
+                                {yearClassrooms.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.roomName}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <select
+                                disabled={isSelectedYearArchived}
+                                value={enrollment.status}
+                                onChange={(e) => {
+                                  const nextStatus = e.target.value as StudentStatus;
+                                  if (nextStatus === 'suspended') {
+                                    setPendingSuspendStudent({
+                                      studentId: stu.id,
+                                      name: `${stu.firstName} ${stu.lastName}`,
+                                    });
+                                    return;
+                                  }
+                                  onTransferOrUpdateStudent(stu.id, {
+                                    status: nextStatus,
+                                    academicYearId: selectedYear?.id,
+                                  });
+                                  setStudentFeedback({
+                                    type: 'ok',
+                                    text: `อัปเดตสถานะของ ${stu.firstName} ${stu.lastName} เรียบร้อยแล้ว`,
+                                  });
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white disabled:opacity-50"
+                              >
+                                <option value="active">ใช้งานอยู่</option>
+                                <option value="suspended">ระงับ</option>
+                                <option value="transferred">ย้ายห้อง/ย้ายออก</option>
+                              </select>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <PaginationBar
+                    page={stuPage}
+                    totalItems={filteredStudents.length}
+                    onPageChange={setStuPage}
+                  />
+                </>
+              )}
+            </Card>
           )}
         </div>
       )}
 
+      {/* 4. LEARNING TAB */}
+      {tab === 'learning' && (
+        <div className="space-y-4">
+          <PageHeader
+            title="การจัดการเรียนรู้"
+            description={`ควบคุมบทเรียน สถานะการเผยแพร่ และนโยบายเฉลย ปีการศึกษา ${selectedYear?.yearLabel ?? '-'}`}
+          />
+
+          <Card padding="md" className="space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <CardTitle>บทเรียนทั้งหมด ({filteredLessons.length} บท)</CardTitle>
+              <div className="flex flex-wrap gap-2">
+                <div className="relative flex-1 sm:flex-none">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                  <input
+                    value={lessonSearch}
+                    onChange={(e) => {
+                      setLessonSearch(e.target.value);
+                      setLessonPage(1);
+                    }}
+                    placeholder="ค้นหาบทเรียน/วิชา..."
+                    className="w-full sm:w-48 pl-9 pr-3 py-2 min-h-[40px] rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <select
+                  value={lessonGradeFilter}
+                  onChange={(e) => {
+                    setLessonGradeFilter(e.target.value);
+                    setLessonPage(1);
+                  }}
+                  aria-label="กรองตามระดับชั้น"
+                  className="px-3 py-2 min-h-[40px] rounded-xl border border-slate-300 text-sm bg-white"
+                >
+                  <option value="all">ทุกระดับชั้น</option>
+                  {yearGrades.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={lessonStatusFilter}
+                  onChange={(e) => {
+                    setLessonStatusFilter(e.target.value as 'all' | LessonStatus);
+                    setLessonPage(1);
+                  }}
+                  aria-label="กรองตามสถานะบทเรียน"
+                  className="px-3 py-2 min-h-[40px] rounded-xl border border-slate-300 text-sm bg-white"
+                >
+                  <option value="all">ทุกสถานะ</option>
+                  <option value="published">เผยแพร่</option>
+                  <option value="draft">ฉบับร่าง</option>
+                  <option value="archived">ปิดเผยแพร่</option>
+                </select>
+              </div>
+            </div>
+
+            {lessonFeedback && (
+              <AlertBanner
+                variant={lessonFeedback.type === 'ok' ? 'success' : 'error'}
+                description={lessonFeedback.text}
+                onClose={() => setLessonFeedback(null)}
+              />
+            )}
+
+            {filteredLessons.length === 0 ? (
+              <EmptyState
+                icon={<BookOpen className="w-7 h-7" />}
+                title={`ไม่พบบทเรียนในปีการศึกษา ${selectedYear?.yearLabel ?? '-'}`}
+                description="ลองปรับคำค้นหาหรือตัวกรอง"
+              />
+            ) : (
+              <>
+                <div className="divide-y divide-slate-100">
+                  {pagedLessons.map((les) => {
+                    const targetLabel = les.publishToAllClassroomsInGrade
+                      ? `ทุกห้องใน ${les.gradeLabel}`
+                      : les.targetClassroomIds
+                          .map((cid) => yearClassrooms.find((c) => c.id === cid)?.roomName)
+                          .filter(Boolean)
+                          .join(', ') || '-';
+                    return (
+                      <div
+                        key={les.id}
+                        className="py-3.5 first:pt-0 last:pb-0 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-indigo-700">
+                            <span>{les.gradeLabel}</span>
+                            <span>•</span>
+                            <span>บทที่ {les.chapterNumber}</span>
+                            <span>•</span>
+                            <span>{les.subject}</span>
+                          </div>
+                          <div className="text-sm font-bold text-slate-900 mt-0.5">{les.title}</div>
+                          <div className="text-xs text-slate-500 mt-0.5">
+                            ห้องเป้าหมาย: {targetLabel} • {les.exercises.length} ข้อ
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-2 shrink-0">
+                          <select
+                            disabled={isSelectedYearArchived}
+                            value={les.explanationPolicy}
+                            onChange={(e) => {
+                              onUpdateLessonExplanationPolicy(
+                                les.id,
+                                e.target.value as ExplanationPolicy
+                              );
+                              setLessonFeedback({
+                                type: 'ok',
+                                text: `อัปเดตนโยบายเฉลยของ "${les.title}" แล้ว`,
+                              });
+                            }}
+                            aria-label={`นโยบายเฉลย ${les.title}`}
+                            className="px-3 py-2 min-h-[40px] rounded-xl border border-slate-200 text-xs bg-white font-semibold disabled:opacity-50"
+                          >
+                            <option value="answer_and_explanation">แสดงเฉลย + คำอธิบาย</option>
+                            <option value="answer_only">แสดงเฉพาะเฉลย</option>
+                            <option value="hidden">ซ่อนเฉลย</option>
+                          </select>
+                          <select
+                            disabled={isSelectedYearArchived}
+                            value={les.status}
+                            onChange={(e) => {
+                              const res = onUpdateLessonStatus(les.id, e.target.value as LessonStatus);
+                              if (!res.ok) {
+                                setLessonFeedback({
+                                  type: 'err',
+                                  text: res.error ?? 'ไม่สามารถเปลี่ยนสถานะบทเรียนได้',
+                                });
+                              } else {
+                                setLessonFeedback({
+                                  type: 'ok',
+                                  text: `อัปเดตสถานะบทเรียน "${les.title}" แล้ว`,
+                                });
+                              }
+                            }}
+                            aria-label={`สถานะบทเรียน ${les.title}`}
+                            className="px-3 py-2 min-h-[40px] rounded-xl border border-slate-200 text-xs bg-white font-semibold disabled:opacity-50"
+                          >
+                            <option value="published">เผยแพร่</option>
+                            <option value="draft">ฉบับร่าง</option>
+                            <option value="archived">ปิดเผยแพร่</option>
+                          </select>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <PaginationBar
+                  page={lessonPage}
+                  totalItems={filteredLessons.length}
+                  onPageChange={setLessonPage}
+                />
+              </>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* 5. ASSESSMENT TAB */}
       {tab === 'assessment' && (() => {
         const scopedRooms =
           contextEduLevel === 'all'
@@ -1505,280 +2038,339 @@ export const AdminView: React.FC<AdminViewProps> = ({
         const scopedAttempts = db.quizAttempts.filter(
           (a) => a.academicYearId === selectedYear?.id
         );
+        const q = assessmentSearch.trim().toLowerCase();
         const leaderboardStudents = db.students
           .filter((s) => {
             const enr = yearEnrollments.find((e) => e.studentId === s.id);
             if (!enr || enr.status !== 'active') return false;
+            if (
+              contextEduLevel !== 'all' &&
+              yearGrades.find((g) => g.id === enr.gradeId)?.category !== contextEduLevel
+            ) {
+              return false;
+            }
             if (assessmentClassroomId !== 'all' && enr.classroomId !== assessmentClassroomId)
               return false;
+            if (q) {
+              return (
+                s.firstName.toLowerCase().includes(q) ||
+                s.lastName.toLowerCase().includes(q) ||
+                s.studentCode.toLowerCase().includes(q)
+              );
+            }
             return true;
           })
           .sort((a, b) => b.totalScore - a.totalScore);
 
+        const pagedLeaderboard = leaderboardStudents.slice(
+          (assessmentPage - 1) * PAGE_SIZE,
+          assessmentPage * PAGE_SIZE
+        );
+
         return (
           <div className="space-y-5">
+            <PageHeader
+              title="การประเมินผล"
+              description={`สรุปผลการทำแบบทดสอบและอันดับคะแนนนักเรียน ปีการศึกษา ${selectedYear?.yearLabel ?? '-'}`}
+            />
+
             <div className="grid sm:grid-cols-3 gap-3">
-              <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs">
-                <div className="text-xs text-slate-500">คลังข้อสอบในระบบ (ปี {selectedYear?.yearLabel})</div>
-                <div className="text-2xl font-bold font-mono mt-1">
+              <Card padding="sm">
+                <div className="text-xs text-slate-500">
+                  คลังข้อสอบในระบบ (ปี {selectedYear?.yearLabel})
+                </div>
+                <div className="text-2xl font-bold font-mono mt-1 text-slate-900">
                   {yearLessons.reduce((s, l) => s + l.exercises.length, 0)} ข้อ
                 </div>
-              </div>
-              <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs">
+              </Card>
+              <Card padding="sm">
                 <div className="text-xs text-slate-500">ครั้งที่ทำแบบทดสอบ</div>
-                <div className="text-2xl font-bold font-mono mt-1">{scopedAttempts.length} ครั้ง</div>
-              </div>
-              <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs">
+                <div className="text-2xl font-bold font-mono mt-1 text-slate-900">
+                  {scopedAttempts.length} ครั้ง
+                </div>
+              </Card>
+              <Card padding="sm">
                 <div className="text-xs text-slate-500">ห้องเรียนที่ตรวจวัด</div>
-                <div className="text-2xl font-bold font-mono mt-1">{scopedRooms.length} ห้อง</div>
-              </div>
+                <div className="text-2xl font-bold font-mono mt-1 text-slate-900">
+                  {scopedRooms.length} ห้อง
+                </div>
+              </Card>
             </div>
 
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-bold text-slate-900">
-                  อันดับและคะแนนนักเรียน (ปีการศึกษา {selectedYear?.yearLabel})
-                </h2>
-                <select
-                  value={assessmentClassroomId}
-                  onChange={(e) => setAssessmentClassroomId(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white font-semibold"
-                >
-                  <option value="all">ทุกห้องเรียนในปีนี้</option>
-                  {scopedRooms.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.roomName}
-                    </option>
-                  ))}
-                </select>
+            <Card padding="md" className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <CardTitle>อันดับและคะแนนนักเรียน (ปีการศึกษา {selectedYear?.yearLabel})</CardTitle>
+                <div className="flex flex-wrap gap-2">
+                  <div className="relative flex-1 sm:flex-none">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                    <input
+                      value={assessmentSearch}
+                      onChange={(e) => {
+                        setAssessmentSearch(e.target.value);
+                        setAssessmentPage(1);
+                      }}
+                      placeholder="ค้นหานักเรียน..."
+                      className="w-full sm:w-44 pl-9 pr-3 py-2 min-h-[40px] rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <select
+                    value={assessmentClassroomId}
+                    onChange={(e) => {
+                      setAssessmentClassroomId(e.target.value);
+                      setAssessmentPage(1);
+                    }}
+                    aria-label="กรองตามห้องเรียน"
+                    className="px-3 py-2 min-h-[40px] rounded-xl border border-slate-300 text-xs bg-white font-semibold"
+                  >
+                    <option value="all">ทุกห้องเรียนในปีนี้</option>
+                    {scopedRooms.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.roomName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
+
               {leaderboardStudents.length === 0 ? (
-                <p className="text-xs text-slate-500">ยังไม่มีข้อมูลคะแนนในขอบเขตที่เลือก</p>
+                <EmptyState
+                  icon={<ClipboardCheck className="w-7 h-7" />}
+                  title="ยังไม่มีข้อมูลคะแนนในขอบเขตที่เลือก"
+                  description="ลองเปลี่ยนห้องเรียนหรือคำค้นหา"
+                />
               ) : (
                 <>
                   {/* Mobile Card List */}
                   <div className="md:hidden space-y-2">
-                    {leaderboardStudents.map((stu, idx) => (
-                      <div
-                        key={stu.id}
-                        className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center justify-between gap-2"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="font-mono text-xs font-bold text-slate-500 shrink-0">
-                            #{idx + 1}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="font-semibold text-sm text-slate-900 truncate">
-                              {stu.firstName} {stu.lastName}
-                            </p>
-                            <p className="font-mono text-xs text-slate-500">{stu.studentCode}</p>
+                    {pagedLeaderboard.map((stu, idx) => {
+                      const rank = (assessmentPage - 1) * PAGE_SIZE + idx + 1;
+                      return (
+                        <div
+                          key={stu.id}
+                          className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center justify-between gap-2"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="font-mono text-xs font-bold text-slate-500 shrink-0">
+                              #{rank}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="font-semibold text-sm text-slate-900 truncate">
+                                {stu.firstName} {stu.lastName}
+                              </p>
+                              <p className="font-mono text-xs text-slate-500">{stu.studentCode}</p>
+                            </div>
                           </div>
+                          <span className="font-bold font-mono text-blue-700 text-sm shrink-0">
+                            {stu.totalScore}
+                          </span>
                         </div>
-                        <span className="font-bold font-mono text-blue-700 text-sm shrink-0">
-                          {stu.totalScore}
-                        </span>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
+
                   {/* Desktop Table */}
                   <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-sm text-left">
-                    <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
-                      <tr>
-                        <th className="px-3 py-2">อันดับ</th>
-                        <th className="px-3 py-2">รหัส</th>
-                        <th className="px-3 py-2">ชื่อ-นามสกุล</th>
-                        <th className="px-3 py-2 text-right">คะแนนสะสม</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {leaderboardStudents.map((stu, idx) => (
-                        <tr key={stu.id}>
-                          <td className="px-3 py-2 font-mono text-xs">#{idx + 1}</td>
-                          <td className="px-3 py-2 font-mono text-xs text-slate-500">{stu.studentCode}</td>
-                          <td className="px-3 py-2 font-semibold">{stu.firstName} {stu.lastName}</td>
-                          <td className="px-3 py-2 text-right font-bold font-mono text-blue-700">{stu.totalScore}</td>
+                      <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
+                        <tr>
+                          <th className="px-3 py-2.5 rounded-l-xl">อันดับ</th>
+                          <th className="px-3 py-2.5">รหัส</th>
+                          <th className="px-3 py-2.5">ชื่อ-นามสกุล</th>
+                          <th className="px-3 py-2.5 rounded-r-xl text-right">คะแนนสะสม</th>
                         </tr>
-                      ))}
-                    </tbody>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {pagedLeaderboard.map((stu, idx) => {
+                          const rank = (assessmentPage - 1) * PAGE_SIZE + idx + 1;
+                          return (
+                            <tr key={stu.id}>
+                              <td className="px-3 py-2.5 font-mono text-xs font-semibold text-slate-600">
+                                #{rank}
+                              </td>
+                              <td className="px-3 py-2.5 font-mono text-xs text-slate-500">
+                                {stu.studentCode}
+                              </td>
+                              <td className="px-3 py-2.5 font-semibold text-slate-900">
+                                {stu.firstName} {stu.lastName}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-bold font-mono text-blue-700">
+                                {stu.totalScore}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
                     </table>
                   </div>
+
+                  <PaginationBar
+                    page={assessmentPage}
+                    totalItems={leaderboardStudents.length}
+                    onPageChange={setAssessmentPage}
+                  />
                 </>
               )}
-            </div>
+            </Card>
           </div>
         );
       })()}
 
+      {/* 6. REPORTS TAB */}
       {tab === 'reports' && (
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                รายงานผลการเรียนและโครงสร้าง (ปีการศึกษา {selectedYear?.yearLabel})
-              </h2>
-              <p className="text-xs text-slate-500">
-                ส่งออกเป็นไฟล์ Excel (.xlsx) ตามปีการศึกษาที่เลือกโดยไม่ปะปนข้ามปี
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={async () => {
-                const yrLabel = selectedYear?.yearLabel ?? 'ALL';
-                if (reportSubTab === 'students') {
-                  await exportReportToExcel({
-                    title: `Student_Report_${yrLabel}`,
-                    filename: `LUMIO_Student_Report_${yrLabel}.xlsx`,
-                    headers: ['student_code', 'first_name', 'last_name', 'classroom', 'status', 'total_score'],
-                    rows: filteredStudents.map(({ student: s, enrollment: e }) => [
-                      s.studentCode,
-                      s.firstName,
-                      s.lastName,
-                      yearClassrooms.find((c) => c.id === e.classroomId)?.roomName ?? '-',
-                      e.status,
-                      s.totalScore,
-                    ]),
-                  });
-                } else if (reportSubTab === 'classrooms') {
-                  await exportReportToExcel({
-                    title: `Classroom_Report_${yrLabel}`,
-                    filename: `LUMIO_Classroom_Report_${yrLabel}.xlsx`,
-                    headers: ['classroom', 'join_code', 'student_count', 'status'],
-                    rows: yearClassrooms.map((c) => [
-                      c.roomName,
-                      c.joinCode,
-                      yearEnrollments.filter((e) => e.classroomId === c.id).length,
-                      c.isActive ? 'active' : 'inactive',
-                    ]),
-                  });
-                } else {
-                  await exportReportToExcel({
-                    title: `Quiz_Report_${yrLabel}`,
-                    filename: `LUMIO_Quiz_Report_${yrLabel}.xlsx`,
-                    headers: ['lesson', 'grade', 'questions_count', 'attempts_count'],
-                    rows: yearLessons.map((l) => [
-                      l.title,
-                      l.gradeLabel,
-                      l.exercises.length,
-                      db.quizAttempts.filter((a) => a.lessonId === l.id).length,
-                    ]),
-                  });
-                }
-              }}
-              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <Download className="w-4 h-4" /> Export Excel (.xlsx)
-            </button>
-          </div>
-
-          <div className="flex gap-2 bg-slate-100 p-1 rounded-xl w-fit text-xs font-semibold">
-            {[
-              { id: 'students' as const, label: 'รายงานนักเรียน' },
-              { id: 'classrooms' as const, label: 'รายงานห้องเรียน' },
-              { id: 'quizzes' as const, label: 'รายงานบทเรียน/แบบทดสอบ' },
-            ].map((rt) => (
-              <button
-                key={rt.id}
-                type="button"
-                onClick={() => setReportSubTab(rt.id)}
-                className={`px-3 py-1.5 rounded-lg ${
-                  reportSubTab === rt.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-                }`}
+        <div className="space-y-4">
+          <PageHeader
+            title={`รายงานผลการเรียนและโครงสร้าง (ปีการศึกษา ${selectedYear?.yearLabel ?? '-'})`}
+            description="ส่งออกเป็นไฟล์ Excel (.xlsx) ตามปีการศึกษาที่เลือกโดยไม่ปะปนข้ามปี"
+            action={
+              <Button
+                variant="primary"
+                size="sm"
+                loading={isExportingReport}
+                leftIcon={<Download className="w-4 h-4" />}
+                onClick={async () => {
+                  setReportFeedback(null);
+                  setIsExportingReport(true);
+                  try {
+                    const yrLabel = selectedYear?.yearLabel ?? 'ALL';
+                    if (reportSubTab === 'students') {
+                      await exportReportToExcel({
+                        title: `Student_Report_${yrLabel}`,
+                        filename: `LUMIO_Student_Report_${yrLabel}.xlsx`,
+                        headers: ['student_code', 'first_name', 'last_name', 'classroom', 'status', 'total_score'],
+                        rows: filteredStudents.map(({ student: s, enrollment: e }) => [
+                          s.studentCode,
+                          s.firstName,
+                          s.lastName,
+                          yearClassrooms.find((c) => c.id === e.classroomId)?.roomName ?? '-',
+                          e.status,
+                          s.totalScore,
+                        ]),
+                      });
+                    } else if (reportSubTab === 'classrooms') {
+                      await exportReportToExcel({
+                        title: `Classroom_Report_${yrLabel}`,
+                        filename: `LUMIO_Classroom_Report_${yrLabel}.xlsx`,
+                        headers: ['classroom', 'join_code', 'student_count', 'status'],
+                        rows: yearClassrooms.map((c) => [
+                          c.roomName,
+                          c.joinCode,
+                          yearEnrollments.filter((e) => e.classroomId === c.id).length,
+                          c.isActive ? 'active' : 'inactive',
+                        ]),
+                      });
+                    } else {
+                      await exportReportToExcel({
+                        title: `Quiz_Report_${yrLabel}`,
+                        filename: `LUMIO_Quiz_Report_${yrLabel}.xlsx`,
+                        headers: ['lesson', 'grade', 'questions_count', 'attempts_count'],
+                        rows: yearLessons.map((l) => [
+                          l.title,
+                          l.gradeLabel,
+                          l.exercises.length,
+                          db.quizAttempts.filter((a) => a.lessonId === l.id).length,
+                        ]),
+                      });
+                    }
+                    setReportFeedback({
+                      type: 'ok',
+                      text: `ส่งออกรายงานปีการศึกษา ${yrLabel} เป็นไฟล์ .xlsx เรียบร้อยแล้ว`,
+                    });
+                  } catch (err) {
+                    setReportFeedback({
+                      type: 'err',
+                      text: err instanceof Error ? err.message : 'ไม่สามารถส่งออกรายงานได้',
+                    });
+                  } finally {
+                    setIsExportingReport(false);
+                  }
+                }}
               >
-                {rt.label}
-              </button>
-            ))}
-          </div>
+                Export Excel (.xlsx)
+              </Button>
+            }
+          />
 
-          <div className="text-xs text-slate-600">
-            {reportSubTab === 'students' && `พร้อมส่งออกข้อมูลนักเรียนในปี ${selectedYear?.yearLabel} จำนวน ${filteredStudents.length} คน`}
-            {reportSubTab === 'classrooms' && `พร้อมส่งออกข้อมูลห้องเรียนในปี ${selectedYear?.yearLabel} จำนวน ${yearClassrooms.length} ห้อง`}
-            {reportSubTab === 'quizzes' && `พร้อมส่งออกข้อมูลบทเรียนและแบบทดสอบในปี ${selectedYear?.yearLabel} จำนวน ${yearLessons.length} บท`}
-          </div>
-        </div>
-      )}
-
-      {tab === 'settings' && (
-        <div className="space-y-5">
-          <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-3">
-            <h2 className="text-base font-bold text-slate-900">ข้อมูลโรงเรียนและสิทธิ์ผู้ดูแลระบบ</h2>
-            <div className="text-xs text-slate-600">
-              ผู้ดูแลระบบปัจจุบัน: <span className="font-bold text-slate-900">{admin.fullName}</span> • โหมด:{' '}
-              <span className="font-semibold">{modeLabel}</span>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs flex items-center justify-between gap-4">
-            <div>
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <RotateCcw className="w-5 h-5 text-rose-600" /> รีเซ็ตข้อมูลทดสอบ
-              </h2>
-              <p className="text-xs text-slate-600">
-                ล้างข้อมูลที่แก้ไขในเครื่องนี้และกลับไปใช้ชุดข้อมูลตัวอย่างเริ่มต้น
-              </p>
-            </div>
-            <button
-              onClick={() => setShowResetConfirm(true)}
-              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shrink-0"
-            >
-              รีเซ็ตข้อมูล
-            </button>
-          </div>
-        </div>
-      )}
-
-      {tab === 'backup' && (
-        <div className="space-y-5">
-          {/* Header & Status */}
-          <section className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/90 shadow-xs space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center shrink-0">
-                  <FileSpreadsheet className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-bold text-slate-950">
-                    สำรองและกู้คืนข้อมูลด้วย Excel (.xlsx)
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-600 mt-1">
-                    ไฟล์ Excel ใช้เป็นไฟล์สำรองเท่านั้น • Supabase เป็นฐานข้อมูลหลัก • ไม่ส่งออก PIN/Password/Secret
-                  </p>
-                </div>
-              </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700">
-                <Clock3 className="w-3.5 h-3.5 text-indigo-700" />
-                {modeLabel} • Scheduler 23:00 น. (Asia/Bangkok)
-              </span>
+          <Card padding="md" className="space-y-4">
+            <div className="flex flex-wrap gap-1.5 bg-slate-100 p-1 rounded-xl w-full sm:w-fit text-xs font-semibold">
+              {[
+                { id: 'students' as const, label: 'รายงานนักเรียน' },
+                { id: 'classrooms' as const, label: 'รายงานห้องเรียน' },
+                { id: 'quizzes' as const, label: 'รายงานบทเรียน/แบบทดสอบ' },
+              ].map((rt) => (
+                <button
+                  key={rt.id}
+                  type="button"
+                  onClick={() => {
+                    setReportSubTab(rt.id);
+                    setReportFeedback(null);
+                  }}
+                  className={`flex-1 sm:flex-none min-h-[38px] px-3 py-1.5 rounded-lg transition ${
+                    reportSubTab === rt.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  {rt.label}
+                </button>
+              ))}
             </div>
 
-            {backupFeedback && (
-              <div
-                className={`p-3.5 rounded-xl border text-xs font-semibold ${
-                  backupFeedback.type === 'ok'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-rose-50 border-rose-200 text-rose-800'
-                }`}
-              >
-                {backupFeedback.text}
-              </div>
+            {reportFeedback && (
+              <AlertBanner
+                variant={reportFeedback.type === 'ok' ? 'success' : 'error'}
+                description={reportFeedback.text}
+                onClose={() => setReportFeedback(null)}
+              />
             )}
 
-            {/* Create Backup Controls */}
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
+              {reportSubTab === 'students' &&
+                `พร้อมส่งออกข้อมูลนักเรียนในปี ${selectedYear?.yearLabel} จำนวน ${filteredStudents.length} คน`}
+              {reportSubTab === 'classrooms' &&
+                `พร้อมส่งออกข้อมูลห้องเรียนในปี ${selectedYear?.yearLabel} จำนวน ${yearClassrooms.length} ห้อง`}
+              {reportSubTab === 'quizzes' &&
+                `พร้อมส่งออกข้อมูลบทเรียนและแบบทดสอบในปี ${selectedYear?.yearLabel} จำนวน ${yearLessons.length} บท`}
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {/* 7. BACKUP & RESTORE TAB */}
+      {tab === 'backup' && (
+        <div className="space-y-5">
+          <PageHeader
+            title="สำรองและกู้คืนข้อมูลด้วย Excel (.xlsx)"
+            description="ไฟล์ Excel ใช้เป็นไฟล์สำรองเท่านั้น • Supabase เป็นฐานข้อมูลหลัก • ไม่ส่งออก PIN/Password/Secret"
+            action={
+              <Badge variant="neutral" size="md">
+                <Clock3 className="w-3.5 h-3.5 text-indigo-700" />
+                {modeLabel} • Scheduler 23:00 น.
+              </Badge>
+            }
+          />
+
+          <Card padding="md" className="space-y-4">
+            {backupFeedback && (
+              <AlertBanner
+                variant={backupFeedback.type === 'ok' ? 'success' : 'error'}
+                description={backupFeedback.text}
+                onClose={() => setBackupFeedback(null)}
+              />
+            )}
+
             <div className="grid gap-4 md:grid-cols-2">
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
                 <div className="text-sm font-bold text-slate-900">1. Full Backup (ทั้งโรงเรียน)</div>
                 <p className="text-xs text-slate-600">
                   สำรองข้อมูลทุกปีการศึกษา ระดับชั้น ห้องเรียน ครู นักเรียน บทเรียน และคะแนนเป็นไฟล์ .xlsx
                 </p>
-                <button
-                  type="button"
-                  disabled={isCreatingBackup}
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={isCreatingBackup}
                   onClick={() => setPendingBackupType('full')}
-                  className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-2"
+                  leftIcon={<Database className="w-4 h-4" />}
                 >
-                  <Database className="w-4 h-4" />
                   {isCreatingBackup ? 'กำลังสร้างไฟล์ .xlsx...' : 'สร้าง Full Backup (.xlsx)'}
-                </button>
+                </Button>
               </div>
 
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
@@ -1789,7 +2381,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <select
                     value={backupYearId}
                     onChange={(e) => setBackupYearId(e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                    aria-label="เลือกปีการศึกษาสำหรับสำรองข้อมูล"
+                    className="px-3 py-2 min-h-[40px] rounded-xl border border-slate-300 text-sm bg-white"
                   >
                     {db.academicYears.map((y) => (
                       <option key={y.id} value={y.id}>
@@ -1797,32 +2390,33 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       </option>
                     ))}
                   </select>
-                  <button
-                    type="button"
+                  <Button
+                    variant="secondary"
+                    size="sm"
                     disabled={isCreatingBackup || !backupYearId}
                     onClick={() => setPendingBackupType('academic_year')}
-                    className="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-2"
+                    leftIcon={<FileSpreadsheet className="w-4 h-4" />}
                   >
-                    <FileSpreadsheet className="w-4 h-4" />
                     สำรองเฉพาะปีที่เลือก
-                  </button>
+                  </Button>
                 </div>
               </div>
             </div>
-          </section>
+          </Card>
 
-          {/* Restore Section (Upload / Select -> Preview -> Confirm + Safety Backup) */}
-          <section className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/90 shadow-xs space-y-4">
+          {/* Restore Section */}
+          <Card padding="md" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <ShieldCheck className="w-5 h-5 text-indigo-700" /> กู้คืนข้อมูลจากไฟล์ Excel (.xlsx)
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  ตรวจสอบโครงสร้าง, แสดง Preview/Conflict และสร้าง Safety Backup อัตโนมัติก่อนเขียนข้อมูล
-                </p>
+                <CardTitle className="flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-indigo-700" />
+                  กู้คืนข้อมูลจากไฟล์ Excel (.xlsx)
+                </CardTitle>
+                <CardDescription>
+                  ตรวจสอบโครงสร้าง แสดง Preview/Conflict และสร้าง Safety Backup อัตโนมัติก่อนเขียนข้อมูล
+                </CardDescription>
               </div>
-              <label className="cursor-pointer px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-2">
+              <label className="cursor-pointer min-h-[44px] px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold inline-flex items-center gap-2 transition">
                 <Upload className="w-4 h-4" />
                 อัปโหลดไฟล์ .xlsx เพื่อ Preview
                 <input
@@ -1846,19 +2440,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <div className="text-sm font-bold text-slate-900">
                     ผลการตรวจสอบไฟล์: <span className="font-mono text-xs">{restoreFileName}</span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setRestorePreview(null)}
-                    className="text-xs text-slate-500 hover:text-slate-800"
-                  >
+                  <Button variant="ghost" size="sm" onClick={() => setRestorePreview(null)}>
                     ปิด Preview
-                  </button>
+                  </Button>
                 </div>
 
                 {!restorePreview.valid ? (
-                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
-                    {restorePreview.error}
-                  </div>
+                  <AlertBanner variant="error" description={restorePreview.error} />
                 ) : (
                   <>
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs text-center">
@@ -1880,71 +2468,68 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </div>
 
                     {restorePreview.conflicts.length > 0 && (
-                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-1">
-                        <div className="font-bold">รายการที่พบข้อขัดแย้ง (จะไม่เขียนทับ):</div>
-                        {restorePreview.conflicts.map((c, i) => (
-                          <div key={i}>
-                            • [{c.table}] {c.reason}
+                      <AlertBanner
+                        variant="error"
+                        title="รายการที่พบข้อขัดแย้ง (จะไม่เขียนทับ):"
+                        description={
+                          <div className="space-y-1 text-xs mt-1">
+                            {restorePreview.conflicts.map((c, i) => (
+                              <div key={i}>
+                                • [{c.table}] {c.reason}
+                              </div>
+                            ))}
                           </div>
-                        ))}
-                      </div>
+                        }
+                      />
                     )}
 
                     {restorePreview.skippedItems.length > 0 && (
-                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
-                        <div className="font-bold">
-                          รายการที่ถูกข้าม (เนื่องจากไม่มี Credential/PIN ในไฟล์สำรอง):
-                        </div>
-                        {restorePreview.skippedItems.slice(0, 5).map((s, i) => (
-                          <div key={i}>• {s.reason}</div>
-                        ))}
-                      </div>
+                      <AlertBanner
+                        variant="warning"
+                        title="รายการที่ถูกข้าม (เนื่องจากไม่มี Credential/PIN ในไฟล์สำรอง):"
+                        description={
+                          <div className="space-y-1 text-xs mt-1">
+                            {restorePreview.skippedItems.slice(0, 5).map((s, i) => (
+                              <div key={i}>• {s.reason}</div>
+                            ))}
+                          </div>
+                        }
+                      />
                     )}
 
                     <div className="flex items-center justify-end gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setRestorePreview(null)}
-                        className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
-                      >
+                      <Button variant="outline" size="sm" onClick={() => setRestorePreview(null)}>
                         ยกเลิก
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isRestoring}
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        loading={isRestoring}
                         onClick={handleConfirmRestore}
-                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
                       >
                         {isRestoring
                           ? 'กำลังสร้าง Safety Backup และกู้คืน...'
                           : 'ยืนยัน Restore (สร้าง Safety Backup ก่อน)'}
-                      </button>
+                      </Button>
                     </div>
                   </>
                 )}
               </div>
             )}
-          </section>
+          </Card>
 
-          {/* Backup History Table */}
-          <section className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/90 shadow-xs space-y-3">
-            <h3 className="text-base font-bold text-slate-900">
-              ประวัติ Backup ({backupHistory.length} ไฟล์)
-            </h3>
+          {/* Backup History */}
+          <Card padding="md" className="space-y-3">
+            <CardTitle>ประวัติ Backup ({backupHistory.length} ไฟล์)</CardTitle>
 
             {backupHistory.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-300 p-7 text-center">
-                <Database className="w-7 h-7 text-slate-300 mx-auto" />
-                <p className="text-sm font-semibold text-slate-700 mt-2">
-                  ยังไม่มีไฟล์ Backup ในเซสชันนี้
-                </p>
-                <p className="text-xs text-slate-500 mt-1">
-                  กด "สร้าง Full Backup (.xlsx)" หรือ "สำรองเฉพาะปีที่เลือก" ด้านบนเพื่อทดลองสร้างและดาวน์โหลดไฟล์
-                </p>
-              </div>
+              <EmptyState
+                icon={<Database className="w-7 h-7" />}
+                title="ยังไม่มีไฟล์ Backup ในเซสชันนี้"
+                description='กด "สร้าง Full Backup (.xlsx)" หรือ "สำรองเฉพาะปีที่เลือก" ด้านบนเพื่อสร้างและดาวน์โหลดไฟล์'
+              />
             ) : (
               <>
-                {/* Mobile Card List */}
                 <div className="md:hidden space-y-2.5">
                   {backupHistory.map((b) => (
                     <div
@@ -1954,106 +2539,99 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <div>
                         <p className="font-mono font-semibold text-slate-900 break-all">{b.filename}</p>
                         <div className="flex flex-wrap items-center gap-2 mt-1 text-slate-600">
-                          <span className="px-2 py-0.5 rounded-md bg-slate-200/70 text-slate-700 font-semibold">
-                            {b.backupType}
-                          </span>
+                          <Badge variant="neutral" size="sm">{b.backupType}</Badge>
                           <span>ปี {b.academicYearLabel ?? 'ทั้งหมด'}</span>
                           <span className="font-mono">{b.totalRecords} แถว</span>
                           <span className="font-mono">{(b.sizeBytes / 1024).toFixed(1)} KB</span>
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="flex-1"
                           onClick={() => downloadExcelArtifact(b)}
-                          className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+                          leftIcon={<Download className="w-3.5 h-3.5" />}
                         >
-                          <Download className="w-3.5 h-3.5" /> ดาวน์โหลด
-                        </button>
-                        <button
-                          type="button"
+                          ดาวน์โหลด
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          className="flex-1"
                           onClick={() => handleSelectRestoreBytes(b.buffer, b.filename)}
-                          className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold"
                         >
                           Preview Restore
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   ))}
                 </div>
-                {/* Desktop Table */}
+
                 <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 text-slate-600 uppercase">
-                    <tr>
-                      <th className="px-3 py-2.5">ชื่อไฟล์</th>
-                      <th className="px-3 py-2.5">ประเภท</th>
-                      <th className="px-3 py-2.5">ปีการศึกษา</th>
-                      <th className="px-3 py-2.5">จำนวนข้อมูล</th>
-                      <th className="px-3 py-2.5">ขนาด</th>
-                      <th className="px-3 py-2.5 text-right">จัดการ</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {backupHistory.map((b) => (
-                      <tr key={b.backupId}>
-                        <td className="px-3 py-2.5 font-mono font-semibold text-slate-900">
-                          {b.filename}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold">
-                            {b.backupType}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2.5">{b.academicYearLabel ?? 'ทั้งหมด'}</td>
-                        <td className="px-3 py-2.5 font-mono">{b.totalRecords} แถว</td>
-                        <td className="px-3 py-2.5 font-mono">
-                          {(b.sizeBytes / 1024).toFixed(1)} KB
-                        </td>
-                        <td className="px-3 py-2.5 text-right space-x-1.5">
-                          <button
-                            type="button"
-                            onClick={() => downloadExcelArtifact(b)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 font-semibold text-slate-700"
-                          >
-                            <Download className="w-3.5 h-3.5" /> ดาวน์โหลด
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSelectRestoreBytes(b.buffer, b.filename)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold"
-                          >
-                            Preview Restore
-                          </button>
-                        </td>
+                    <thead className="bg-slate-50 text-slate-600 uppercase">
+                      <tr>
+                        <th className="px-3 py-2.5 rounded-l-xl">ชื่อไฟล์</th>
+                        <th className="px-3 py-2.5">ประเภท</th>
+                        <th className="px-3 py-2.5">ปีการศึกษา</th>
+                        <th className="px-3 py-2.5">จำนวนข้อมูล</th>
+                        <th className="px-3 py-2.5">ขนาด</th>
+                        <th className="px-3 py-2.5 rounded-r-xl text-right">จัดการ</th>
                       </tr>
-                    ))}
-                  </tbody>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {backupHistory.map((b) => (
+                        <tr key={b.backupId}>
+                          <td className="px-3 py-2.5 font-mono font-semibold text-slate-900">
+                            {b.filename}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <Badge variant="neutral" size="sm">{b.backupType}</Badge>
+                          </td>
+                          <td className="px-3 py-2.5">{b.academicYearLabel ?? 'ทั้งหมด'}</td>
+                          <td className="px-3 py-2.5 font-mono">{b.totalRecords} แถว</td>
+                          <td className="px-3 py-2.5 font-mono">
+                            {(b.sizeBytes / 1024).toFixed(1)} KB
+                          </td>
+                          <td className="px-3 py-2.5 text-right space-x-1.5">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => downloadExcelArtifact(b)}
+                              leftIcon={<Download className="w-3.5 h-3.5" />}
+                            >
+                              ดาวน์โหลด
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => handleSelectRestoreBytes(b.buffer, b.filename)}
+                            >
+                              Preview Restore
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
                   </table>
                 </div>
               </>
             )}
-          </section>
+          </Card>
 
-          {/* Audit Log */}
           {auditLogs.length > 0 && (
-            <section className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/90 shadow-xs space-y-3">
-              <h3 className="text-base font-bold text-slate-900">Audit Log การ Backup / Restore</h3>
+            <Card padding="md" className="space-y-3">
+              <CardTitle>Audit Log การ Backup / Restore</CardTitle>
               <div className="divide-y divide-slate-100 text-xs">
-                {auditLogs.map((log) => (
+                {auditLogs.slice(0, 15).map((log) => (
                   <div key={log.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span
-                        className={`inline-block mr-2 px-2 py-0.5 rounded-full font-semibold ${
-                          log.status === 'success'
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-rose-50 text-rose-700'
-                        }`}
-                      >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant={log.status === 'success' ? 'success' : 'danger'} size="sm">
                         {log.status}
-                      </span>
+                      </Badge>
                       <span className="font-bold text-slate-800">{log.action}</span>
-                      <span className="text-slate-500 ml-2">{log.detail}</span>
+                      <span className="text-slate-500">{log.detail}</span>
                     </div>
                     <span className="font-mono text-[11px] text-slate-400">
                       {log.timestamp.slice(0, 19).replace('T', ' ')}
@@ -2061,56 +2639,265 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </div>
                 ))}
               </div>
-            </section>
+            </Card>
           )}
         </div>
       )}
 
-      {/* Confirm Backup Modal */}
-      {pendingBackupType && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-xl border border-slate-200">
-            <h3 className="text-lg font-bold text-slate-900">ยืนยันการสร้างไฟล์ Backup (.xlsx)?</h3>
-            <p className="text-sm text-slate-600">
-              {pendingBackupType === 'full'
-                ? 'ระบบจะรวบรวมข้อมูลทั้งโรงเรียนทุกปีการศึกษาเป็นไฟล์ Excel (.xlsx)'
-                : `ระบบจะสำรองข้อมูลเฉพาะปีการศึกษา ${
-                    db.academicYears.find((y) => y.id === backupYearId)?.yearLabel ?? '-'
-                  } เป็นไฟล์ Excel (.xlsx)`}
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setPendingBackupType(null)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700"
-              >
-                ยกเลิก
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const type = pendingBackupType;
-                  setPendingBackupType(null);
-                  handleRunBackup(type);
+      {/* 8. SETTINGS TAB */}
+      {tab === 'settings' && (
+        <div className="space-y-5">
+          <PageHeader
+            title="ตั้งค่าระบบ"
+            description="แก้ไขข้อมูลโรงเรียน ตรวจสอบสิทธิ์ผู้ดูแลระบบหลัก และจัดการข้อมูลทดสอบ"
+          />
+
+          <Card padding="md" className="space-y-4">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <School className="w-5 h-5 text-indigo-700" /> ข้อมูลโรงเรียน
+              </CardTitle>
+              <CardDescription>ชื่อโรงเรียนจะแสดงในแถบเมนูและรายงาน</CardDescription>
+            </CardHeader>
+
+            {settingsFeedback && (
+              <AlertBanner
+                variant={settingsFeedback.type === 'ok' ? 'success' : 'error'}
+                description={settingsFeedback.text}
+                onClose={() => setSettingsFeedback(null)}
+              />
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-2 max-w-lg">
+              <input
+                value={schoolName}
+                onChange={(e) => {
+                  setSchoolName(e.target.value);
+                  setSettingsFeedback(null);
                 }}
-                className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold"
+                placeholder="ชื่อโรงเรียน..."
+                className="flex-1 px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 text-sm"
+              />
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => {
+                  if (!schoolName.trim()) {
+                    setSettingsFeedback({ type: 'err', text: 'กรุณากรอกชื่อโรงเรียน' });
+                    return;
+                  }
+                  onUpdateSchoolName(schoolName.trim());
+                  setSettingsFeedback({ type: 'ok', text: 'บันทึกชื่อโรงเรียนเรียบร้อยแล้ว' });
+                }}
               >
-                เริ่มสร้างไฟล์
-              </button>
+                บันทึกชื่อโรงเรียน
+              </Button>
             </div>
-          </div>
+          </Card>
+
+          <Card padding="md" className="space-y-3">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-indigo-700" /> สิทธิ์ผู้ดูแลระบบหลัก (Single Admin)
+              </CardTitle>
+              <CardDescription>
+                ระบบจำกัดสิทธิ์ผู้ดูแลระบบไว้เพียง 1 บัญชีหลัก เพื่อป้องกันการสร้างบัญชีแอดมินซ้ำหรือยกระดับสิทธิ์
+              </CardDescription>
+            </CardHeader>
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                ผู้ดูแลระบบปัจจุบัน: <span className="font-bold text-slate-900">{admin.fullName}</span>
+              </div>
+              <Badge variant="primary" size="sm">{modeLabel}</Badge>
+            </div>
+          </Card>
+
+          <Card padding="md" className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <RotateCcw className="w-5 h-5 text-rose-600" /> รีเซ็ตข้อมูลทดสอบ
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                ล้างข้อมูลที่แก้ไขในเครื่องนี้และกลับไปใช้ชุดข้อมูลตัวอย่างเริ่มต้น
+              </p>
+            </div>
+            <Button variant="danger" size="md" onClick={() => setShowResetConfirm(true)}>
+              รีเซ็ตข้อมูล
+            </Button>
+          </Card>
         </div>
       )}
 
-      {/* Duplicate Classroom Modal */}
-      {duplicateModalClassroom && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-200">
-            <div className="flex items-center gap-2.5 text-amber-600">
-              <AlertTriangle className="w-6 h-6 shrink-0" />
-              <h3 className="text-lg font-bold text-slate-900">พบห้องเรียนนี้อยู่ในระบบแล้ว</h3>
+      {/* Add Classroom Modal */}
+      <Modal
+        open={showAddClassroomModal}
+        onClose={() => setShowAddClassroomModal(false)}
+        title="เพิ่มห้องเรียนใหม่"
+        description="สร้างห้องเรียนใหม่และรหัสเข้าห้องเรียนสำหรับนักเรียน"
+        size="md"
+        closeLabel="ปิดหน้าต่างเพิ่มห้องเรียน"
+      >
+        <form onSubmit={handleAddClassroomSubmit} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">ปีการศึกษา</label>
+              <select
+                value={roomYearId}
+                onChange={(e) => {
+                  setRoomYearId(e.target.value);
+                  setClassroomError('');
+                }}
+                className="w-full px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 text-sm bg-white"
+              >
+                {db.academicYears.map((y) => (
+                  <option key={y.id} value={y.id}>
+                    ปี {y.yearLabel}
+                  </option>
+                ))}
+              </select>
             </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">ระดับชั้น</label>
+              <select
+                value={roomGradeId}
+                onChange={(e) => {
+                  setRoomGradeId(e.target.value);
+                  setClassroomError('');
+                }}
+                className="w-full px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 text-sm bg-white"
+              >
+                {activeGrades.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
 
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">เลขห้อง</label>
+              <input
+                type="number"
+                min={1}
+                value={roomNumber}
+                onChange={(e) => {
+                  setRoomNumber(e.target.value);
+                  setClassroomError('');
+                }}
+                placeholder="เช่น 1, 2"
+                className="w-full px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">รหัสเข้าห้องเรียน</label>
+              <input
+                value={joinCode}
+                onChange={(e) => {
+                  setJoinCode(e.target.value);
+                  setClassroomError('');
+                }}
+                placeholder="เช่น MATH-P5C"
+                className="w-full px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 text-sm uppercase font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs space-y-0.5">
+            <div className="font-bold text-slate-900">
+              กำลังสร้างห้องเรียน {previewRoomName} ปีการศึกษา {selectedRoomYear?.yearLabel ?? '-'}
+            </div>
+            <div className="text-slate-600 font-mono">
+              รหัสเข้าห้องเรียน: {joinCode.trim().toUpperCase() || '-'}
+            </div>
+          </div>
+
+          {classroomError && <AlertBanner variant="error" description={classroomError} />}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowAddClassroomModal(false)}
+            >
+              ยกเลิก
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={isSavingClassroom}
+              leftIcon={<Plus className="w-4 h-4" />}
+            >
+              {isSavingClassroom ? 'กำลังตรวจสอบและบันทึก...' : 'เพิ่มห้องเรียน'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Confirm Backup Modal */}
+      <Modal
+        open={pendingBackupType !== null}
+        onClose={() => setPendingBackupType(null)}
+        title="ยืนยันการสร้างไฟล์ Backup (.xlsx)?"
+        size="sm"
+        closeLabel="ปิดหน้าต่างยืนยัน"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setPendingBackupType(null)}>
+              ยกเลิก
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                const type = pendingBackupType!;
+                setPendingBackupType(null);
+                handleRunBackup(type);
+              }}
+            >
+              เริ่มสร้างไฟล์
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-600">
+          {pendingBackupType === 'full'
+            ? 'ระบบจะรวบรวมข้อมูลทั้งโรงเรียนทุกปีการศึกษาเป็นไฟล์ Excel (.xlsx)'
+            : `ระบบจะสำรองข้อมูลเฉพาะปีการศึกษา ${
+                db.academicYears.find((y) => y.id === backupYearId)?.yearLabel ?? '-'
+              } เป็นไฟล์ Excel (.xlsx)`}
+        </p>
+      </Modal>
+
+      {/* Duplicate Classroom Modal */}
+      <Modal
+        open={duplicateModalClassroom !== null}
+        onClose={() => setDuplicateModalClassroom(null)}
+        title="พบห้องเรียนนี้อยู่ในระบบแล้ว"
+        size="md"
+        closeLabel="ปิดหน้าต่าง"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setDuplicateModalClassroom(null)}>
+              ยกเลิก
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                if (!duplicateModalClassroom) return;
+                const target = duplicateModalClassroom;
+                setDuplicateModalClassroom(null);
+                setHighlightedClassroomId(target.id);
+                openEditClassroomModal(target);
+              }}
+            >
+              ดูข้อมูลห้องเรียนเดิม
+            </Button>
+          </>
+        }
+      >
+        {duplicateModalClassroom && (
+          <div className="space-y-4">
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
               <div>
                 ปีการศึกษา:{' '}
@@ -2138,220 +2925,238 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </span>
               </div>
             </div>
-
             <p className="text-sm text-slate-600 leading-relaxed">
               ห้องเรียน <span className="font-bold">{duplicateModalClassroom.roomName}</span>{' '}
               มีอยู่ในระบบแล้ว ระบบจะไม่สร้างห้องซ้ำหรือเขียนทับข้อมูลเดิมโดยอัตโนมัติ
             </p>
-
-            <div className="flex gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => setDuplicateModalClassroom(null)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                ยกเลิก
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = duplicateModalClassroom;
-                  setDuplicateModalClassroom(null);
-                  setHighlightedClassroomId(target.id);
-                  openEditClassroomModal(target);
-                }}
-                className="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold"
-              >
-                ดูข้อมูลห้องเรียนเดิม
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
 
       {/* Edit Classroom Modal with Diff Preview */}
-      {editingClassroom && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-200">
-            <h3 className="text-lg font-bold text-slate-900">
-              แก้ไขข้อมูลห้องเรียน {editingClassroom.roomName}
-            </h3>
-
-            {!editConfirmStep ? (
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      ปีการศึกษา
-                    </label>
-                    <select
-                      value={editYearId}
-                      onChange={(e) => setEditYearId(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
-                    >
-                      {db.academicYears.map((y) => (
-                        <option key={y.id} value={y.id}>
-                          ปี {y.yearLabel}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      ระดับชั้น
-                    </label>
-                    <select
-                      value={editGradeId}
-                      onChange={(e) => setEditGradeId(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
-                    >
-                      {activeGrades.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      เลขห้อง
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={editRoomNumber}
-                      onChange={(e) => setEditRoomNumber(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      รหัสเข้าห้องเรียน
-                    </label>
-                    <input
-                      value={editJoinCode}
-                      onChange={(e) => setEditJoinCode(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm uppercase font-mono"
-                    />
-                  </div>
-                </div>
-
-                {editError && (
-                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-                    {editError}
-                  </div>
-                )}
-
-                <div className="flex gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setEditingClassroom(null)}
-                    className="flex-1 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700"
-                  >
-                    ยกเลิก
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditError('');
-                      const num = Number(editRoomNumber);
-                      if (!Number.isInteger(num) || num < 1 || !editJoinCode.trim()) {
-                        setEditError('กรุณากรอกเลขห้องและรหัสเข้าห้องให้ถูกต้อง');
-                        return;
-                      }
-                      setEditConfirmStep(true);
-                    }}
-                    className="flex-1 py-2.5 rounded-xl bg-indigo-700 text-white text-sm font-semibold"
-                  >
-                    ตรวจสอบการเปลี่ยนแปลง
-                  </button>
-                </div>
+      <Modal
+        open={editingClassroom !== null}
+        onClose={() => setEditingClassroom(null)}
+        title={editingClassroom ? `แก้ไขข้อมูลห้องเรียน ${editingClassroom.roomName}` : ''}
+        size="md"
+        closeLabel="ปิดหน้าต่างแก้ไขห้องเรียน"
+      >
+        {editingClassroom && !editConfirmStep && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">ปีการศึกษา</label>
+                <select
+                  value={editYearId}
+                  onChange={(e) => setEditYearId(e.target.value)}
+                  className="w-full px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 text-sm bg-white"
+                >
+                  {db.academicYears.map((y) => (
+                    <option key={y.id} value={y.id}>
+                      ปี {y.yearLabel}
+                    </option>
+                  ))}
+                </select>
               </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-2">
-                  <div className="font-bold text-slate-800">สรุปข้อมูลที่จะเปลี่ยนแปลง:</div>
-                  <div>
-                    <span className="text-slate-500">ข้อมูลเดิม:</span>{' '}
-                    <span className="font-semibold">
-                      {editingClassroom.roomName} • ปี{' '}
-                      {db.academicYears.find((y) => y.id === editingClassroom.academicYearId)
-                        ?.yearLabel ?? '-'}{' '}
-                      • รหัส {editingClassroom.joinCode}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">ข้อมูลใหม่:</span>{' '}
-                    <span className="font-semibold text-indigo-700">
-                      {db.grades.find((g) => g.id === editGradeId)?.name ?? '-'}/{editRoomNumber} •
-                      ปี{' '}
-                      {db.academicYears.find((y) => y.id === editYearId)?.yearLabel ?? '-'} • รหัส{' '}
-                      {editJoinCode.trim().toUpperCase()}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-emerald-700">
-                    * ความสัมพันธ์กับนักเรียน ครู และบทเรียนเดิมจะยังคงอยู่ครบถ้วน
-                  </div>
-                </div>
-
-                {editError && (
-                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-                    {editError}
-                  </div>
-                )}
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditConfirmStep(false)}
-                    className="flex-1 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700"
-                  >
-                    ย้อนกลับ
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const res = onUpdateClassroom({
-                        classroomId: editingClassroom.id,
-                        academicYearId: editYearId,
-                        gradeId: editGradeId,
-                        roomNumber: Number(editRoomNumber),
-                        joinCode: editJoinCode.trim(),
-                      });
-                      if (!res.ok) {
-                        setEditError(res.error ?? 'ไม่สามารถบันทึกการแก้ไขได้');
-                        return;
-                      }
-                      setClassroomSuccess(`อัปเดตห้องเรียน ${res.data?.roomName} เรียบร้อยแล้ว`);
-                      setHighlightedClassroomId(res.data?.id ?? null);
-                      setEditingClassroom(null);
-                    }}
-                    className="flex-1 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold"
-                  >
-                    ยืนยันการแก้ไข
-                  </button>
-                </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">ระดับชั้น</label>
+                <select
+                  value={editGradeId}
+                  onChange={(e) => setEditGradeId(e.target.value)}
+                  className="w-full px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 text-sm bg-white"
+                >
+                  {activeGrades.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
               </div>
-            )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">เลขห้อง</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={editRoomNumber}
+                  onChange={(e) => setEditRoomNumber(e.target.value)}
+                  className="w-full px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">รหัสเข้าห้องเรียน</label>
+                <input
+                  value={editJoinCode}
+                  onChange={(e) => setEditJoinCode(e.target.value)}
+                  className="w-full px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 text-sm uppercase font-mono"
+                />
+              </div>
+            </div>
+
+            {editError && <AlertBanner variant="error" description={editError} />}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setEditingClassroom(null)}>
+                ยกเลิก
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setEditError('');
+                  const num = Number(editRoomNumber);
+                  if (!Number.isInteger(num) || num < 1 || !editJoinCode.trim()) {
+                    setEditError('กรุณากรอกเลขห้องและรหัสเข้าห้องให้ถูกต้อง');
+                    return;
+                  }
+                  setEditConfirmStep(true);
+                }}
+              >
+                ตรวจสอบการเปลี่ยนแปลง
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+
+        {editingClassroom && editConfirmStep && (
+          <div className="space-y-3">
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-2">
+              <div className="font-bold text-slate-800">สรุปข้อมูลที่จะเปลี่ยนแปลง:</div>
+              <div>
+                <span className="text-slate-500">ข้อมูลเดิม:</span>{' '}
+                <span className="font-semibold">
+                  {editingClassroom.roomName} • ปี{' '}
+                  {db.academicYears.find((y) => y.id === editingClassroom.academicYearId)
+                    ?.yearLabel ?? '-'}{' '}
+                  • รหัส {editingClassroom.joinCode}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500">ข้อมูลใหม่:</span>{' '}
+                <span className="font-semibold text-indigo-700">
+                  {db.grades.find((g) => g.id === editGradeId)?.name ?? '-'}/{editRoomNumber} • ปี{' '}
+                  {db.academicYears.find((y) => y.id === editYearId)?.yearLabel ?? '-'} • รหัส{' '}
+                  {editJoinCode.trim().toUpperCase()}
+                </span>
+              </div>
+              <div className="text-[11px] text-emerald-700">
+                * ความสัมพันธ์กับนักเรียน ครู และบทเรียนเดิมจะยังคงอยู่ครบถ้วน
+              </div>
+            </div>
+
+            {editError && <AlertBanner variant="error" description={editError} />}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setEditConfirmStep(false)}>
+                ย้อนกลับ
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  const res = onUpdateClassroom({
+                    classroomId: editingClassroom.id,
+                    academicYearId: editYearId,
+                    gradeId: editGradeId,
+                    roomNumber: Number(editRoomNumber),
+                    joinCode: editJoinCode.trim(),
+                  });
+                  if (!res.ok) {
+                    setEditError(res.error ?? 'ไม่สามารถบันทึกการแก้ไขได้');
+                    return;
+                  }
+                  setClassroomSuccess(`อัปเดตห้องเรียน ${res.data?.roomName} เรียบร้อยแล้ว`);
+                  setHighlightedClassroomId(res.data?.id ?? null);
+                  setEditingClassroom(null);
+                }}
+              >
+                ยืนยันการแก้ไข
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Archive Academic Year Confirmation Modal */}
+      <Modal
+        open={archiveYearTargetId !== null}
+        onClose={() => setArchiveYearTargetId(null)}
+        title="ยืนยันการ Archive ปีการศึกษา?"
+        size="sm"
+        closeLabel="ปิดหน้าต่าง"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setArchiveYearTargetId(null)}>
+              ยกเลิก
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                if (!archiveYearTargetId) return;
+                const res = onToggleArchiveAcademicYear(archiveYearTargetId);
+                if (!res.ok) {
+                  setYearFeedback({ type: 'err', text: res.error ?? 'ดำเนินการไม่สำเร็จ' });
+                } else {
+                  setYearFeedback({ type: 'ok', text: 'Archive ปีการศึกษาเรียบร้อยแล้ว' });
+                }
+                setArchiveYearTargetId(null);
+              }}
+            >
+              ยืนยัน Archive
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-600">
+          เมื่อ Archive ปีการศึกษา{' '}
+          <span className="font-bold">
+            {db.academicYears.find((y) => y.id === archiveYearTargetId)?.yearLabel ?? '-'}
+          </span>{' '}
+          แล้ว ข้อมูลในปีนี้จะเปลี่ยนเป็นโหมดอ่านอย่างเดียว (สามารถกู้คืนภายหลังได้)
+        </p>
+      </Modal>
 
       {/* Safe Delete Academic Year Modal with Impact Summary */}
-      {deleteYearTargetId && (() => {
-        const targetYear = db.academicYears.find((y) => y.id === deleteYearTargetId);
-        const impact = getAcademicYearImpact(deleteYearTargetId);
-        return (
-          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-200">
-              <div className="flex items-center gap-2 text-rose-600 font-bold">
-                <AlertTriangle className="w-5 h-5" /> ยืนยันการลบปีการศึกษา {targetYear?.yearLabel}
-              </div>
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-1">
-                <div className="font-bold text-slate-800">ข้อมูลที่จะถูกลบในเฉพาะปีนี้:</div>
+      <Modal
+        open={deleteYearTargetId !== null}
+        onClose={() => setDeleteYearTargetId(null)}
+        title={`ยืนยันการลบปีการศึกษา ${
+          db.academicYears.find((y) => y.id === deleteYearTargetId)?.yearLabel ?? ''
+        }`}
+        size="md"
+        closeLabel="ปิดหน้าต่าง"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setDeleteYearTargetId(null)}>
+              ยกเลิก
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                if (!deleteYearTargetId) return;
+                const res = onDeleteAcademicYearSafely(deleteYearTargetId);
+                if (!res.ok) {
+                  setYearFeedback({ type: 'err', text: res.error ?? 'ลบไม่สำเร็จ' });
+                } else {
+                  setYearFeedback({ type: 'ok', text: 'ลบปีการศึกษาเรียบร้อยแล้ว' });
+                }
+                setDeleteYearTargetId(null);
+              }}
+            >
+              ยืนยันลบเฉพาะปีนี้
+            </Button>
+          </>
+        }
+      >
+        {deleteYearTargetId && (() => {
+          const impact = getAcademicYearImpact(deleteYearTargetId);
+          return (
+            <div className="space-y-3">
+              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1">
+                <div className="font-bold flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-rose-600" />
+                  ข้อมูลที่จะถูกลบในเฉพาะปีนี้:
+                </div>
                 <div>• ระดับชั้น: {impact.grades} รายการ</div>
                 <div>• ห้องเรียน: {impact.classrooms} ห้อง</div>
                 <div>• การลงทะเบียนนักเรียน: {impact.enrollments} รายการ</div>
@@ -2359,62 +3164,80 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <div>• คะแนน: {impact.scores} รายการ</div>
               </div>
               <p className="text-xs text-slate-600">
-                แนะนำให้สร้าง Backup (.xlsx) หรือใช้โหมด Archive แทนการลบจริง การลบนี้จะไม่กระทบข้อมูลของปีการศึกษาอื่น
+                แนะนำให้สร้าง Backup (.xlsx) หรือใช้โหมด Archive แทนการลบจริง
+                การลบนี้จะไม่กระทบข้อมูลของปีการศึกษาอื่น
               </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDeleteYearTargetId(null)}
-                  className="flex-1 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700"
-                >
-                  ยกเลิก
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const res = onDeleteAcademicYearSafely(deleteYearTargetId);
-                    if (!res.ok) setYearFeedback({ type: 'err', text: res.error ?? 'ลบไม่สำเร็จ' });
-                    setDeleteYearTargetId(null);
-                  }}
-                  className="flex-1 py-2.5 rounded-xl bg-rose-600 text-white text-sm font-semibold"
-                >
-                  ยืนยันลบเฉพาะปีนี้
-                </button>
-              </div>
             </div>
-          </div>
-        );
-      })()}
+          );
+        })()}
+      </Modal>
 
-      {showResetConfirm && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-xl border border-slate-200">
-            <h3 className="text-lg font-bold text-slate-900">ยืนยันการรีเซ็ตข้อมูล?</h3>
-            <p className="text-sm text-slate-600">
-              ข้อมูลบทเรียน คะแนน และการตั้งค่าที่แก้ไขไว้ในเบราว์เซอร์นี้จะถูกล้างทั้งหมด
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setShowResetConfirm(false)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700"
-              >
-                ยกเลิก
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowResetConfirm(false);
-                  onResetDemo();
-                }}
-                className="flex-1 py-2.5 rounded-xl bg-rose-600 text-white text-sm font-semibold"
-              >
-                ยืนยันรีเซ็ต
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Confirm Suspend Student Modal */}
+      <Modal
+        open={pendingSuspendStudent !== null}
+        onClose={() => setPendingSuspendStudent(null)}
+        title="ยืนยันการระงับบัญชีนักเรียน?"
+        size="sm"
+        closeLabel="ปิดหน้าต่าง"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setPendingSuspendStudent(null)}>
+              ยกเลิก
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                if (!pendingSuspendStudent) return;
+                onTransferOrUpdateStudent(pendingSuspendStudent.studentId, {
+                  status: 'suspended',
+                  academicYearId: selectedYear?.id,
+                });
+                setStudentFeedback({
+                  type: 'ok',
+                  text: `ระงับการใช้งานของ ${pendingSuspendStudent.name} เรียบร้อยแล้ว`,
+                });
+                setPendingSuspendStudent(null);
+              }}
+            >
+              ยืนยันระงับบัญชี
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-600">
+          นักเรียน <span className="font-bold">{pendingSuspendStudent?.name}</span>{' '}
+          จะไม่สามารถเข้าใช้งานระบบในปีการศึกษา {selectedYear?.yearLabel} ได้จนกว่าจะเปิดใช้งานอีกครั้ง
+        </p>
+      </Modal>
+
+      {/* Reset Demo Confirm Modal */}
+      <Modal
+        open={showResetConfirm}
+        onClose={() => setShowResetConfirm(false)}
+        title="ยืนยันการรีเซ็ตข้อมูล?"
+        size="sm"
+        closeLabel="ปิดหน้าต่าง"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setShowResetConfirm(false)}>
+              ยกเลิก
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setShowResetConfirm(false);
+                onResetDemo();
+              }}
+            >
+              ยืนยันรีเซ็ต
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-600">
+          ข้อมูลบทเรียน คะแนน และการตั้งค่าที่แก้ไขไว้ในเบราว์เซอร์นี้จะถูกล้างทั้งหมด
+        </p>
+      </Modal>
     </AppShell>
   );
 };

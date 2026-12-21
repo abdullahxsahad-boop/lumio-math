@@ -7,6 +7,17 @@ const base = process.env.GITHUB_ACTIONS ? '/lumio-math/' : '/';
 
 export default defineConfig({
   base,
+  // Local Excel database server (npm run excel-server) — dev/preview only.
+  server: {
+    proxy: {
+      '/api': 'http://127.0.0.1:3001',
+    },
+  },
+  preview: {
+    proxy: {
+      '/api': 'http://127.0.0.1:3001',
+    },
+  },
   plugins: [
     react(),
     tailwindcss(),
