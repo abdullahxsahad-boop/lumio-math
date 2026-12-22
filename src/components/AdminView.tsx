@@ -982,23 +982,47 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       className="w-full sm:w-48 pl-9 pr-3 py-2 min-h-[40px] rounded-xl border border-slate-300 text-sm"
                     />
                   </div>
-                  <select
-                    value={classroomGradeFilter}
-                    onChange={(e) => {
-                      setClassroomGradeFilter(e.target.value);
+                </div>
+              </div>
+
+              <div
+                className="flex flex-wrap gap-1.5"
+                role="group"
+                aria-label="กรองห้องเรียนตามระดับชั้น"
+              >
+                <button
+                  type="button"
+                  aria-pressed={classroomGradeFilter === 'all'}
+                  onClick={() => {
+                    setClassroomGradeFilter('all');
+                    setClassroomPage(1);
+                  }}
+                  className={`min-h-[44px] px-3.5 rounded-full border text-xs font-bold transition ${
+                    classroomGradeFilter === 'all'
+                      ? 'bg-indigo-600 border-indigo-600 text-white shadow-xs'
+                      : 'bg-white border-slate-300 text-slate-600 hover:border-indigo-400 hover:text-indigo-700'
+                  }`}
+                >
+                  ทุกระดับชั้น
+                </button>
+                {yearGrades.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    aria-pressed={classroomGradeFilter === g.id}
+                    onClick={() => {
+                      setClassroomGradeFilter(g.id);
                       setClassroomPage(1);
                     }}
-                    aria-label="กรองตามระดับชั้น"
-                    className="px-3 py-2 min-h-[40px] rounded-xl border border-slate-300 text-sm bg-white"
+                    className={`min-h-[44px] px-3.5 rounded-full border text-xs font-bold transition ${
+                      classroomGradeFilter === g.id
+                        ? 'bg-indigo-600 border-indigo-600 text-white shadow-xs'
+                        : 'bg-white border-slate-300 text-slate-600 hover:border-indigo-400 hover:text-indigo-700'
+                    }`}
                   >
-                    <option value="all">ทุกระดับชั้น</option>
-                    {yearGrades.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    {g.name}
+                  </button>
+                ))}
               </div>
 
               {classroomSuccess && (
