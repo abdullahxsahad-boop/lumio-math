@@ -75,6 +75,8 @@ export function App() {
     toggleClassroomActive,
     addTeacher,
     updateTeacherAssignments,
+    deleteTeacher,
+    deleteStudent,
     transferOrUpdateStudent,
     applyRestoredDatabase,
     resetDemoData,
@@ -164,6 +166,8 @@ export function App() {
           onToggleClassroomActive={toggleClassroomActive}
           onAddTeacher={addTeacher}
           onUpdateTeacherAssignments={updateTeacherAssignments}
+          onDeleteTeacher={deleteTeacher}
+          onDeleteStudent={deleteStudent}
           onUpdateLessonStatus={updateLessonStatus}
           onUpdateLessonExplanationPolicy={updateLessonExplanationPolicy}
           onTransferOrUpdateStudent={transferOrUpdateStudent}

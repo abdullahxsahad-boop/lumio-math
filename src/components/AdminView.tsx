@@ -23,6 +23,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Trash2,
   Upload,
   UserPlus,
   Users,
@@ -114,6 +115,8 @@ interface AdminViewProps {
     assignedGradeIds: string[],
     assignedClassroomIds: string[]
   ) => void;
+  onDeleteTeacher: (teacherId: string) => Promise<void>;
+  onDeleteStudent: (studentId: string) => Promise<void>;
   onUpdateLessonStatus: (lessonId: string, status: LessonStatus) => ActionResult;
   onUpdateLessonExplanationPolicy: (lessonId: string, policy: ExplanationPolicy) => void;
   onTransferOrUpdateStudent: (
@@ -238,6 +241,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onToggleClassroomActive,
   onAddTeacher,
   onUpdateTeacherAssignments,
+  onDeleteTeacher,
+  onDeleteStudent,
   onUpdateLessonStatus,
   onUpdateLessonExplanationPolicy,
   onTransferOrUpdateStudent,
@@ -303,6 +308,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   // Academic Year archive/delete confirmation
   const [deleteYearTargetId, setDeleteYearTargetId] = useState<string | null>(null);
+  const [deleteTeacherTarget, setDeleteTeacherTarget] = useState<{ id: string; fullName: string } | null>(null);
+  const [deleteStudentTarget, setDeleteStudentTarget] = useState<{ studentId: string; name: string; code: string; roomName: string } | null>(null);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [archiveYearTargetId, setArchiveYearTargetId] = useState<string | null>(null);
   const [yearFeedback, setYearFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -1555,10 +1563,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 (สิทธิ์ปีการศึกษา {selectedYear?.yearLabel})
                               </span>
                             </div>
-                            <Badge variant="neutral" size="sm">
-                              {yearAssign.assignedGradeIds.length} ระดับชั้น •{' '}
-                              {yearAssign.assignedClassroomIds.length} ห้อง
-                            </Badge>
+                            <span className="flex items-center gap-2">
+                              <Badge variant="neutral" size="sm">
+                                {yearAssign.assignedGradeIds.length} ระดับชั้น •{' '}
+                                {yearAssign.assignedClassroomIds.length} ห้อง
+                              </Badge>
+                              <button
+                                type="button"
+                                disabled={isSelectedYearArchived}
+                                onClick={() => setDeleteTeacherTarget({ id: t.id, fullName: t.fullName })}
+                                aria-label={`ลบบัญชีครู ${t.fullName}`}
+                                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1 px-3 rounded-xl border border-rose-200 bg-white text-rose-600 text-xs font-bold hover:bg-rose-50 disabled:opacity-50 transition"
+                              >
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                                ลบครู
+                              </button>
+                            </span>
                           </div>
 
                           <div>
@@ -1735,9 +1755,25 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <span className="font-semibold text-slate-900">
                             {stu.firstName} {stu.lastName}
                           </span>
-                          <Badge variant="neutral" size="sm" className="font-mono">
-                            {stu.studentCode}
-                          </Badge>
+                          <span className="flex items-center gap-1.5 shrink-0">
+                            <Badge variant="neutral" size="sm" className="font-mono">
+                              {stu.studentCode}
+                            </Badge>
+                            <button
+                              type="button"
+                              disabled={isSelectedYearArchived}
+                              onClick={() => setDeleteStudentTarget({
+                                studentId: stu.id,
+                                name: `${stu.firstName} ${stu.lastName}`,
+                                code: stu.studentCode,
+                                roomName: yearClassrooms.find((c) => c.id === enrollment.classroomId)?.roomName ?? '',
+                              })}
+                              aria-label={`ลบบัญชีนักเรียน ${stu.firstName} ${stu.lastName}`}
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 disabled:opacity-50 transition"
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          </span>
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                           <div>
@@ -1809,7 +1845,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <th className="px-3 py-2.5 rounded-l-xl">รหัส</th>
                           <th className="px-3 py-2.5">ชื่อ-นามสกุล</th>
                           <th className="px-3 py-2.5">ห้องเรียน (ปี {selectedYear?.yearLabel})</th>
-                          <th className="px-3 py-2.5 rounded-r-xl">สถานะ</th>
+                          <th className="px-3 py-2.5">สถานะ</th>
+                          <th className="px-3 py-2.5 rounded-r-xl">จัดการ</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -1872,6 +1909,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 <option value="suspended">ระงับ</option>
                                 <option value="transferred">ย้ายห้อง/ย้ายออก</option>
                               </select>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <button
+                                type="button"
+                                disabled={isSelectedYearArchived}
+                                onClick={() => setDeleteStudentTarget({
+                                  studentId: stu.id,
+                                  name: `${stu.firstName} ${stu.lastName}`,
+                                  code: stu.studentCode,
+                                  roomName: db.classrooms.find((c) => c.id === enrollment.classroomId)?.roomName ?? '',
+                                })}
+                                aria-label={`ลบบัญชีนักเรียน ${stu.firstName} ${stu.lastName}`}
+                                className="min-h-[44px] inline-flex items-center gap-1.5 px-3 rounded-xl border border-rose-200 bg-white text-rose-600 text-xs font-bold hover:bg-rose-50 disabled:opacity-50 transition"
+                              >
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                                ลบ
+                              </button>
                             </td>
                           </tr>
                         ))}
@@ -3232,6 +3286,109 @@ export const AdminView: React.FC<AdminViewProps> = ({
           นักเรียน <span className="font-bold">{pendingSuspendStudent?.name}</span>{' '}
           จะไม่สามารถเข้าใช้งานระบบในปีการศึกษา {selectedYear?.yearLabel} ได้จนกว่าจะเปิดใช้งานอีกครั้ง
         </p>
+      </Modal>
+
+      {/* Confirm Delete Teacher Modal */}
+      <Modal
+        open={deleteTeacherTarget !== null}
+        onClose={() => { if (!isDeletingAccount) setDeleteTeacherTarget(null); }}
+        title={`ยืนยันการลบบัญชีครู ${deleteTeacherTarget?.fullName ?? ''}?`}
+        size="sm"
+        closeLabel="ปิดหน้าต่าง"
+        footer={
+          <>
+            <Button variant="outline" disabled={isDeletingAccount} onClick={() => setDeleteTeacherTarget(null)}>
+              ยกเลิก
+            </Button>
+            <Button
+              variant="danger"
+              disabled={isDeletingAccount}
+              onClick={async () => {
+                if (!deleteTeacherTarget) return;
+                setIsDeletingAccount(true);
+                try {
+                  await onDeleteTeacher(deleteTeacherTarget.id);
+                  setTeacherFeedback({ type: 'ok', text: `ลบบัญชีครู "${deleteTeacherTarget.fullName}" เรียบร้อยแล้ว` });
+                  setDeleteTeacherTarget(null);
+                } catch (err) {
+                  setTeacherFeedback({ type: 'err', text: err instanceof Error ? err.message : 'ลบบัญชีครูไม่สำเร็จ' });
+                  setDeleteTeacherTarget(null);
+                } finally {
+                  setIsDeletingAccount(false);
+                }
+              }}
+            >
+              {isDeletingAccount ? 'กำลังลบ...' : 'ยืนยันลบครู'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1">
+            บัญชีครูนี้จะถูกลบ**ถาวร** ไม่สามารถกู้คืนได้
+          </div>
+          <p className="text-sm text-slate-600">
+            บทเรียนที่ครูท่านนี้สร้างไว้จะยังอยู่ในระบบ แต่ครูท่านนี้จะไม่สามารถเข้าสู่ระบบได้อีก
+            แนะนำให้สร้าง Backup (.xlsx) ก่อนลบ
+          </p>
+        </div>
+      </Modal>
+
+      {/* Confirm Delete Student Modal */}
+      <Modal
+        open={deleteStudentTarget !== null}
+        onClose={() => { if (!isDeletingAccount) setDeleteStudentTarget(null); }}
+        title={`ยืนยันการลบบัญชีนักเรียน ${deleteStudentTarget?.name ?? ''}?`}
+        size="sm"
+        closeLabel="ปิดหน้าต่าง"
+        footer={
+          <>
+            <Button variant="outline" disabled={isDeletingAccount} onClick={() => setDeleteStudentTarget(null)}>
+              ยกเลิก
+            </Button>
+            <Button
+              variant="danger"
+              disabled={isDeletingAccount}
+              onClick={async () => {
+                if (!deleteStudentTarget) return;
+                setIsDeletingAccount(true);
+                try {
+                  await onDeleteStudent(deleteStudentTarget.studentId);
+                  setStudentFeedback({
+                    type: 'ok',
+                    text: `ลบบัญชีนักเรียน "${deleteStudentTarget.name}" (${deleteStudentTarget.code}) เรียบร้อยแล้ว`,
+                  });
+                  setDeleteStudentTarget(null);
+                } catch (err) {
+                  setStudentFeedback({
+                    type: 'err',
+                    text: err instanceof Error ? err.message : 'ลบบัญชีนักเรียนไม่สำเร็จ',
+                  });
+                  setDeleteStudentTarget(null);
+                } finally {
+                  setIsDeletingAccount(false);
+                }
+              }}
+            >
+              {isDeletingAccount ? 'กำลังลบ...' : 'ยืนยันลบนักเรียน'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1">
+            <div className="font-bold flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 text-rose-600" />
+              ข้อมูลที่จะถูกลบถาวร:
+            </div>
+            <div>• บัญชีและโปรไฟล์นักเรียน {deleteStudentTarget?.name} (รหัส {deleteStudentTarget?.code})</div>
+            {deleteStudentTarget?.roomName && <div>• ห้องเรียน: {deleteStudentTarget.roomName}</div>}
+            <div>• ประวัติการทำแบบทดสอบ คำตอบ และคะแนนของนักเรียนคนนี้ทั้งหมด</div>
+          </div>
+          <p className="text-sm text-slate-600">
+            การลบนี้ไม่สามารถกู้คืนได้ แนะนำให้สร้าง Backup (.xlsx) ก่อนลบ
+          </p>
+        </div>
       </Modal>
 
       {/* Reset Demo Confirm Modal */}

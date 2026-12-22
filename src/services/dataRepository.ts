@@ -23,6 +23,8 @@ export interface DataRepository {
   submitQuizAttempt(attemptId: string, draftAnswers: Record<string, string>): Promise<AppDatabase['quizAttempts'][number] | null>;
   startQuizAttempt(lessonId: string): Promise<AppDatabase['quizAttempts'][number]>;
   createTeacherAccount(input: { fullName: string; email: string; password: string }): Promise<void>;
+  deleteTeacherAccount(teacherId: string): Promise<void>;
+  deleteStudentAccount(studentId: string): Promise<void>;
 }
 
 const STORAGE_KEY = 'lumio_math_db_v3';
@@ -190,6 +192,8 @@ export class LocalStorageAdapter implements DataRepository {
   async submitQuizAttempt(): Promise<AppDatabase['quizAttempts'][number] | null> { return null; }
   async startQuizAttempt(): Promise<AppDatabase['quizAttempts'][number]> { throw new Error('ใช้โหมดตัวอย่างสำหรับเริ่มแบบทดสอบ'); }
   async createTeacherAccount(): Promise<void> { throw new Error('Local demo ใช้การสร้างบัญชีตัวอย่าง'); }
+  async deleteTeacherAccount(): Promise<void> { throw new Error('Local demo ลบบัญชีผ่าน state ของแอป'); }
+  async deleteStudentAccount(): Promise<void> { throw new Error('Local demo ลบบัญชีผ่าน state ของแอป'); }
 }
 
 /**
@@ -288,6 +292,8 @@ export class ExcelFileAdapter implements DataRepository {
   async submitQuizAttempt(): Promise<AppDatabase['quizAttempts'][number] | null> { return null; }
   async startQuizAttempt(): Promise<AppDatabase['quizAttempts'][number]> { throw new Error('ใช้โหมดตัวอย่างสำหรับเริ่มแบบทดสอบ'); }
   async createTeacherAccount(): Promise<void> { throw new Error('โหมด Excel ใช้การสร้างบัญชีตัวอย่าง'); }
+  async deleteTeacherAccount(): Promise<void> { throw new Error('โหมด Excel ลบบัญชีผ่าน state ของแอป'); }
+  async deleteStudentAccount(): Promise<void> { throw new Error('โหมด Excel ลบบัญชีผ่าน state ของแอป'); }
 }
 
 export class SupabaseAdapter implements DataRepository {
@@ -344,6 +350,8 @@ export class SupabaseAdapter implements DataRepository {
   submitQuizAttempt(attemptId: string, draftAnswers: Record<string, string>): Promise<AppDatabase['quizAttempts'][number] | null> { return this.remote.submitQuizAttempt(attemptId, draftAnswers); }
   startQuizAttempt(lessonId: string): Promise<AppDatabase['quizAttempts'][number]> { return this.remote.startQuizAttempt(lessonId); }
   createTeacherAccount(input: { fullName: string; email: string; password: string }): Promise<void> { return this.remote.createTeacherAccount(input); }
+  deleteTeacherAccount(teacherId: string): Promise<void> { return this.remote.deleteTeacherAccount(teacherId); }
+  deleteStudentAccount(studentId: string): Promise<void> { return this.remote.deleteStudentAccount(studentId); }
 }
 
 export function createDataRepository(): DataRepository {

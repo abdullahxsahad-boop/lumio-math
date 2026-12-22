@@ -24,8 +24,40 @@ Deno.serve(async (request) => {
 
   let createdAuthId: string | null = null;
   let createdProfileId: string | null = null;
+  let actionForError = "";
   try {
     const body = await request.json();
+    const action = typeof body?.action === "string" ? body.action : "";
+    actionForError = action;
+
+    if (action === "deleteTeacher" || action === "deleteStudent") {
+      const isTeacher = action === "deleteTeacher";
+      const targetId = typeof (isTeacher ? body?.teacherId : body?.studentId) === "string"
+        ? (isTeacher ? body.teacherId : body.studentId).trim()
+        : "";
+      if (!targetId) return response({ error: "INVALID_DELETE_TARGET" }, 400, origin);
+      const target = isTeacher
+        ? await admin.from("teachers").select("profile_id").eq("id", targetId).eq("school_id", authorized.schoolId).maybeSingle()
+        : await admin.from("students").select("profile_id").eq("id", targetId).eq("school_id", authorized.schoolId).maybeSingle();
+      if (target.error) throw target.error;
+      if (!target.data) return response({ error: "ACCOUNT_NOT_FOUND" }, 404, origin);
+      // Never delete the caller’s own profile through these endpoints.
+      if (target.data.profile_id === authorized.profileId) return response({ error: "CANNOT_DELETE_SELF" }, 400, origin);
+      const profile = await admin.from("profiles").select("id,auth_user_id,role,school_id").eq("id", target.data.profile_id).maybeSingle();
+      if (profile.error) throw profile.error;
+      if (!profile.data || profile.data.school_id !== authorized.schoolId || profile.data.role !== (isTeacher ? "teacher" : "student")) {
+        return response({ error: "ACCOUNT_NOT_FOUND" }, 404, origin);
+      }
+      // Deleting the profile cascades teachers/students, enrollments,
+      // quiz attempts, answers and scores (FK on delete cascade).
+      const deleted = await admin.from("profiles").delete().eq("id", profile.data.id);
+      if (deleted.error) throw deleted.error;
+      if (profile.data.auth_user_id) {
+        const removed = await admin.auth.admin.deleteUser(profile.data.auth_user_id);
+        if (removed.error) console.error("staff-admin auth delete failed", removed.error.message);
+      }
+      return response({ ok: true, deletedProfileId: profile.data.id }, 200, origin);
+    }
     const fullName = typeof body?.fullName === "string" ? body.fullName.trim() : "";
     const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
     const password = typeof body?.password === "string" ? body.password : "";
@@ -75,6 +107,6 @@ Deno.serve(async (request) => {
     if (createdProfileId) await admin.from("profiles").delete().eq("id", createdProfileId);
     if (createdAuthId) await admin.auth.admin.deleteUser(createdAuthId);
     console.error("staff-admin failed", error instanceof Error ? error.message : "unknown error");
-    return response({ error: "TEACHER_ACCOUNT_CREATE_FAILED" }, 500, origin);
+    return response({ error: actionForError === "deleteTeacher" || actionForError === "deleteStudent" ? "ACCOUNT_DELETE_FAILED" : "TEACHER_ACCOUNT_CREATE_FAILED" }, 500, origin);
   }
 });

@@ -1181,6 +1181,49 @@ export function useAppStore() {
     }));
   };
 
+  const deleteTeacher = async (teacherId: string): Promise<void> => {
+    if (!isAuthorizedAdmin) throw new Error('เฉพาะผู้ดูแลระบบเท่านั้นที่ลบบัญชีครูได้');
+    if (!db.teachers.some((t) => t.id === teacherId)) throw new Error('ไม่พบบัญชีครูนี้แล้ว');
+    if (repository.mode === 'supabase') {
+      await repository.deleteTeacherAccount(teacherId);
+      const loaded = await repository.loadDatabaseAsync();
+      setDb({ ...loaded, users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id) });
+      return;
+    }
+    setDb((prev) => {
+      const teacher = prev.teachers.find((t) => t.id === teacherId);
+      if (!teacher) return prev;
+      return {
+        ...prev,
+        teachers: prev.teachers.filter((t) => t.id !== teacherId),
+        users: prev.users.filter((u) => u.id !== teacher.profileId),
+      };
+    });
+  };
+
+  const deleteStudent = async (studentId: string): Promise<void> => {
+    if (!isAuthorizedAdmin) throw new Error('เฉพาะผู้ดูแลระบบเท่านั้นที่ลบบัญชีนักเรียนได้');
+    if (!db.students.some((s) => s.id === studentId)) throw new Error('ไม่พบบัญชีนักเรียนนี้แล้ว');
+    if (repository.mode === 'supabase') {
+      await repository.deleteStudentAccount(studentId);
+      const loaded = await repository.loadDatabaseAsync();
+      setDb({ ...loaded, users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id) });
+      return;
+    }
+    setDb((prev) => {
+      const student = prev.students.find((s) => s.id === studentId);
+      if (!student) return prev;
+      return {
+        ...prev,
+        students: prev.students.filter((s) => s.id !== studentId),
+        studentEnrollments: prev.studentEnrollments.filter((e) => e.studentId !== studentId),
+        quizAttempts: prev.quizAttempts.filter((a) => a.studentId !== studentId),
+        scores: prev.scores.filter((sc) => sc.studentId !== studentId),
+        users: prev.users.filter((u) => u.id !== student.profileId),
+      };
+    });
+  };
+
   const transferOrUpdateStudent = (
     studentId: string,
     updates: { classroomId?: string; status?: StudentStatus; academicYearId?: string }
@@ -1329,6 +1372,8 @@ export function useAppStore() {
     toggleClassroomActive,
     addTeacher,
     updateTeacherAssignments,
+    deleteTeacher,
+    deleteStudent,
     transferOrUpdateStudent,
     applyRestoredDatabase,
     resetDemoData,

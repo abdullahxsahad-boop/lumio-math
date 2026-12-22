@@ -315,6 +315,16 @@ export class SupabaseDataRepository {
     if (error || !data?.ok) throw new Error('สร้างบัญชีครูไม่สำเร็จ ตรวจสอบอีเมล รหัสผ่าน และการ deploy staff-admin');
   }
 
+  async deleteTeacherAccount(teacherId: string): Promise<void> {
+    const { data, error } = await this.client.functions.invoke('staff-admin', { body: { action: 'deleteTeacher', teacherId } });
+    if (error || !data?.ok) throw new Error(data?.error === 'ACCOUNT_NOT_FOUND' ? 'ไม่พบบัญชีครูนี้แล้ว' : 'ลบบัญชีครูไม่สำเร็จ กรุณาลองใหม่');
+  }
+
+  async deleteStudentAccount(studentId: string): Promise<void> {
+    const { data, error } = await this.client.functions.invoke('staff-admin', { body: { action: 'deleteStudent', studentId } });
+    if (error || !data?.ok) throw new Error(data?.error === 'ACCOUNT_NOT_FOUND' ? 'ไม่พบบัญชีนักเรียนนี้แล้ว' : 'ลบบัญชีนักเรียนไม่สำเร็จ กรุณาลองใหม่');
+  }
+
   async authenticateStudent(schoolCode: string, studentCode: string, pin: string): Promise<string> {
     const { data, error } = await this.client.functions.invoke('student-pin-auth', {
       body: { action: 'login', schoolCode, studentCode, pin },
