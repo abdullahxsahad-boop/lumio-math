@@ -518,9 +518,11 @@ export const KindergartenStudentView: React.FC<StudentExperienceProps> = ({
               }}
               className="w-full min-h-[60px] py-4 px-5 rounded-3xl bg-emerald-500 hover:bg-emerald-600 text-white text-lg font-extrabold shadow-sm transition flex items-center justify-center gap-2"
             >
-              {activeLessonSubmitted
+              {activeLessonSubmitted && !activeLesson.allowRetake
                 ? `ดูดาวที่ได้แล้ว! (${activeLessonSubmitted.score} ดาว)`
-                : activeLessonInProgress
+                : activeLessonSubmitted
+                  ? `เล่นอีกครั้ง! (${activeLesson.exercises.length} ข้อ)`
+                  : activeLessonInProgress
                   ? `เล่นต่อเลย! (${activeLesson.exercises.length} ข้อ)`
                   : `มาลองตอบคำถามกัน! (${activeLesson.exercises.length} ข้อ)`}
               <Sparkles className="w-6 h-6 shrink-0" aria-hidden="true" />

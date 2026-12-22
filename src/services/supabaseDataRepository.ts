@@ -94,7 +94,7 @@ export class SupabaseDataRepository {
         publishToAllClassroomsInGrade: lesson.publish_all_in_grade,
         targetClassroomIds: lessonRooms.filter((link) => link.lesson_id === lesson.id).map((link) => link.classroom_id),
         createdByProfileId: lesson.created_by_profile_id ?? '', status: lesson.status,
-        explanationPolicy: policy, showExplanations: policy !== 'hidden',
+        explanationPolicy: policy, allowRetake: lesson.allow_retake ?? false, showExplanations: policy !== 'hidden',
         createdAt: lesson.created_at, updatedAt: lesson.updated_at,
       };
     });
@@ -198,7 +198,7 @@ export class SupabaseDataRepository {
     }
     }
     if (changed('lessons')) {
-      const lessonRows = db.lessons.map((lesson) => ({ id: lesson.id, school_id: lesson.schoolId, academic_year_id: lesson.academicYearId, grade_id: lesson.gradeId, grade_label: lesson.gradeLabel, subject: lesson.subject, chapter_number: lesson.chapterNumber, title: lesson.title, description: lesson.description, estimated_minutes: lesson.estimatedMinutes, content_blocks: lesson.blocks, publish_all_in_grade: lesson.publishToAllClassroomsInGrade, created_by_profile_id: lesson.createdByProfileId || null, status: lesson.status, show_explanations: lesson.showExplanations, explanation_policy: lesson.explanationPolicy, created_at: lesson.createdAt, updated_at: lesson.updatedAt }));
+      const lessonRows = db.lessons.map((lesson) => ({ id: lesson.id, school_id: lesson.schoolId, academic_year_id: lesson.academicYearId, grade_id: lesson.gradeId, grade_label: lesson.gradeLabel, subject: lesson.subject, chapter_number: lesson.chapterNumber, title: lesson.title, description: lesson.description, estimated_minutes: lesson.estimatedMinutes, content_blocks: lesson.blocks, publish_all_in_grade: lesson.publishToAllClassroomsInGrade, created_by_profile_id: lesson.createdByProfileId || null, status: lesson.status, show_explanations: lesson.showExplanations, explanation_policy: lesson.explanationPolicy, allow_retake: lesson.allowRetake ?? false, created_at: lesson.createdAt, updated_at: lesson.updatedAt }));
       await writeRows(this.client, 'lessons', lessonRows, 'id');
       await writeRows(this.client, 'questions', questionRows, 'id');
       await writeRows(this.client, 'lesson_classrooms', lessonRoomRows, 'lesson_id,classroom_id');

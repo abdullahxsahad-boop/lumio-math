@@ -676,9 +676,11 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
               }}
               className="w-full min-h-[52px] py-3.5 rounded-2xl bg-blue-700 hover:bg-blue-800 text-white font-semibold text-sm shadow-sm transition"
             >
-              {activeLessonSubmitted
+              {activeLessonSubmitted && !activeLesson.allowRetake
                 ? `ดูผลคะแนนเดิม (${activeLessonSubmitted.score}/${activeLessonSubmitted.maxScore})`
-                : activeLessonInProgress
+                : activeLessonSubmitted
+                  ? `ทำซ้ำอีกครั้ง (${activeLesson.exercises.length} ข้อ)`
+                  : activeLessonInProgress
                   ? `ทำต่อแบบทดสอบ (${activeLesson.exercises.length} ข้อ)`
                   : `เริ่มทำแบบทดสอบ (${activeLesson.exercises.length} ข้อ)`}
             </button>

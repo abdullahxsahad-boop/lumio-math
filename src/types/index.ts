@@ -137,6 +137,7 @@ export interface Lesson {
   createdByProfileId: string;
   status: LessonStatus;
   explanationPolicy: ExplanationPolicy;
+  allowRetake?: boolean;
   showExplanations: boolean; // derived compatibility flag
   createdAt: string;
   updatedAt: string;

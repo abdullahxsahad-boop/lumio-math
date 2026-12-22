@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   BarChart3,
   BookOpen,
   Check,
@@ -64,6 +65,7 @@ interface TeacherViewProps {
   }) => ActionResult<Lesson>;
   onUpdateLessonStatus: (lessonId: string, status: LessonStatus) => ActionResult;
   onUpdateLessonExplanationPolicy: (lessonId: string, policy: ExplanationPolicy) => void;
+  onUpdateLessonRetakePolicy: (lessonId: string, allowRetake: boolean) => void;
   onToggleLessonExplanations: (lessonId: string) => void;
   onAddExercise: (
     lessonId: string,
@@ -96,6 +98,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
   onAddLesson,
   onUpdateLessonStatus,
   onUpdateLessonExplanationPolicy,
+  onUpdateLessonRetakePolicy,
   onToggleLessonExplanations: _onToggleLessonExplanations,
   onAddExercise,
   onUpdateExercise,
@@ -353,7 +356,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     setQPoints(String(ex.points));
     setQExplain(ex.explanation);
     setTimeout(() => {
-      questionEditorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }, 50);
   };
 
@@ -731,7 +734,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       {tab === 'lessons' && (
         <div className="grid lg:grid-cols-12 gap-5 items-start">
           {/* Scoped Lessons List */}
-          <Card padding="md" className="lg:col-span-7 space-y-3">
+          <Card padding="md" className={editingExerciseId ? 'hidden' : 'lg:col-span-7 space-y-3'}>
             <CardHeader className="mb-1">
               <CardTitle>บทเรียนในระดับชั้นที่ดูแล ({scopedLessons.length} บท)</CardTitle>
               <CardDescription>
@@ -812,6 +815,17 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                             <option value="published">เผยแพร่</option>
                             <option value="draft">ฉบับร่าง</option>
                             <option value="archived">ปิดเผยแพร่</option>
+                          </select>
+                          <select
+                            aria-label={`นโยบายทำซ้ำ ${les.title}`}
+                            value={les.allowRetake ? 'allow' : 'single'}
+                            onChange={(e) =>
+                              onUpdateLessonRetakePolicy(les.id, e.target.value === 'allow')
+                            }
+                            className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white font-semibold text-slate-700"
+                          >
+                            <option value="single">ทำได้ครั้งเดียว</option>
+                            <option value="allow">ทำซ้ำได้</option>
                           </select>
                         </div>
                       </div>
@@ -926,8 +940,20 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
             ref={questionEditorRef}
             onSubmit={handleSaveExercise}
             noValidate
-            className="lg:col-span-5 bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-4 lg:sticky lg:top-20"
+            className={editingExerciseId
+              ? 'lg:col-span-12 w-full max-w-3xl mx-auto bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-4'
+              : 'lg:col-span-5 bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs space-y-4 lg:sticky lg:top-20'}
           >
+            {editingExerciseId && (
+              <button
+                type="button"
+                onClick={resetExerciseForm}
+                className="inline-flex items-center gap-1.5 min-h-[44px] text-xs font-bold text-slate-600 hover:text-slate-900 transition"
+              >
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                กลับไปรายการบทเรียน
+              </button>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 {editingExerciseId ? (
@@ -967,6 +993,61 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                 )}
               </div>
             </div>
+
+            {editingExerciseId && effectiveTargetLessonId && (() => {
+              const les = db.lessons.find((l) => l.id === effectiveTargetLessonId);
+              if (!les) return null;
+              return (
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
+                  <div className="text-xs font-bold text-slate-700">
+                    การตั้งค่าบทเรียน: <span className="text-slate-900">{les.title}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <label className="flex flex-col gap-1 text-[11px] font-bold text-slate-500">
+                      การแสดงเฉลย
+                      <select
+                        aria-label="นโยบายเฉลยของบทเรียน"
+                        value={les.explanationPolicy}
+                        onChange={(e) => onUpdateLessonExplanationPolicy(les.id, e.target.value as ExplanationPolicy)}
+                        className="min-h-[44px] px-2.5 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold text-slate-700"
+                      >
+                        <option value="answer_and_explanation">เฉลย + คำอธิบาย</option>
+                        <option value="answer_only">เฉพาะเฉลย</option>
+                        <option value="hidden">ซ่อนเฉลยทั้งหมด</option>
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px] font-bold text-slate-500">
+                      การทำซ้ำ
+                      <select
+                        aria-label="นโยบายทำซ้ำของบทเรียน"
+                        value={les.allowRetake ? 'allow' : 'single'}
+                        onChange={(e) => onUpdateLessonRetakePolicy(les.id, e.target.value === 'allow')}
+                        className="min-h-[44px] px-2.5 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold text-slate-700"
+                      >
+                        <option value="single">ทำได้ครั้งเดียว</option>
+                        <option value="allow">ทำซ้ำได้</option>
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px] font-bold text-slate-500">
+                      สถานะบทเรียน
+                      <select
+                        aria-label="สถานะของบทเรียน"
+                        value={les.status}
+                        onChange={(e) => onUpdateLessonStatus(les.id, e.target.value as LessonStatus)}
+                        className="min-h-[44px] px-2.5 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold text-slate-700"
+                      >
+                        <option value="published">เผยแพร่</option>
+                        <option value="draft">ฉบับร่าง</option>
+                        <option value="archived">ปิดเผยแพร่</option>
+                      </select>
+                    </label>
+                  </div>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    เฉลย: นักเรียนเห็นคำตอบหลังส่งตามนโยบายนี้เท่านั้น • ทำซ้ำ: เปิดเฉพาะแบบฝึกหัดซ้อมที่ต้องการให้นักเรียนฝึกหลายครั้ง
+                  </p>
+                </div>
+              );
+            })()}
 
             {exerciseFeedback && (
               <AlertBanner

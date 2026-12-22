@@ -93,9 +93,10 @@ begin
   -- One submitted attempt per student per lesson: no drafting after submission
   -- (a retake must be reset by a teacher/admin deleting the submitted attempt).
   if exists (
-    select 1 from public.quiz_attempts
-    where student_id = v_student_id and lesson_id = p_lesson_id and status = 'submitted'
-      and id is distinct from p_attempt_id
+    select 1 from public.quiz_attempts qa
+    join public.lessons lretake on lretake.id = qa.lesson_id
+    where qa.student_id = v_student_id and qa.lesson_id = p_lesson_id and qa.status = 'submitted'
+      and qa.id is distinct from p_attempt_id and not lretake.allow_retake
   ) then raise exception 'ATTEMPT_ALREADY_SUBMITTED'; end if;
   select count(*) into v_question_count from public.questions where lesson_id = p_lesson_id;
   if p_current_question_index < 0 or p_current_question_index > greatest(v_question_count - 1, 0) then raise exception 'INVALID_QUESTION_INDEX'; end if;
@@ -147,7 +148,7 @@ begin
   select * into v_attempt from public.quiz_attempts
   where student_id = v_student_id and lesson_id = p_lesson_id and status = 'submitted'
   order by submitted_at desc nulls last, started_at desc limit 1;
-  if found then return to_jsonb(v_attempt); end if;
+  if found and not coalesce((select allow_retake from public.lessons where id = p_lesson_id), false) then return to_jsonb(v_attempt); end if;
   select * into v_attempt from public.quiz_attempts
   where student_id = v_student_id and lesson_id = p_lesson_id and status = 'in_progress'
   order by started_at desc limit 1;
@@ -193,9 +194,10 @@ begin
   -- One submitted attempt per student per lesson (enforced again by the
   -- unique partial index below against concurrent submits).
   if exists (
-    select 1 from public.quiz_attempts
-    where student_id = v_student_id and lesson_id = v_attempt.lesson_id
-      and status = 'submitted' and id <> v_attempt.id
+    select 1 from public.quiz_attempts qa
+    join public.lessons lretake on lretake.id = qa.lesson_id
+    where qa.student_id = v_student_id and qa.lesson_id = v_attempt.lesson_id
+      and qa.status = 'submitted' and qa.id <> v_attempt.id and not lretake.allow_retake
   ) then raise exception 'ATTEMPT_ALREADY_SUBMITTED'; end if;
   select * into v_lesson from public.lessons where id = v_attempt.lesson_id;
   if v_lesson.id is null or v_lesson.status <> 'published'
@@ -262,13 +264,8 @@ begin
 end;
 $$;
 
--- DB-level backstop for the one-submitted-attempt policy (concurrent submits).
--- NOTE: on a database that already contains duplicate submitted attempts this
--- index creation fails; de-duplicate (keep the earliest submitted attempt per
--- student/lesson) before running. On a fresh staging database it is a no-op risk.
-create unique index if not exists idx_quiz_attempts_single_submitted_per_lesson
-  on public.quiz_attempts (student_id, lesson_id)
-  where (status = 'submitted');
+-- No unique submitted index: the per-lesson allow_retake policy (migration
+-- 20261222120000) is enforced inside the RPCs below.
 
 revoke all on function public.get_student_visible_lessons() from public, anon;
 revoke all on function public.get_student_visible_questions() from public, anon;

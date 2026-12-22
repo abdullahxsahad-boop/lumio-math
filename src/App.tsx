@@ -55,6 +55,7 @@ export function App() {
     addLesson,
     updateLessonStatus,
     updateLessonExplanationPolicy,
+    updateLessonRetakePolicy,
     toggleLessonExplanations,
     addExerciseToLesson,
     updateExerciseInLesson,
@@ -136,6 +137,7 @@ export function App() {
           onAddLesson={addLesson}
           onUpdateLessonStatus={updateLessonStatus}
           onUpdateLessonExplanationPolicy={updateLessonExplanationPolicy}
+          onUpdateLessonRetakePolicy={updateLessonRetakePolicy}
           onToggleLessonExplanations={toggleLessonExplanations}
           onAddExercise={addExerciseToLesson}
           onUpdateExercise={updateExerciseInLesson}

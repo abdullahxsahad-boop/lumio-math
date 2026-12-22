@@ -636,6 +636,30 @@ export function useAppStore() {
     }));
   };
 
+  const updateLessonRetakePolicy = (lessonId: string, allowRetake: boolean) => {
+    if (!currentUser) return;
+    if (!isAuthorizedAdmin && currentUser.role !== 'teacher') return;
+    const lesson = db.lessons.find((l) => l.id === lessonId);
+    if (!lesson) return;
+    if (
+      currentUser.role === 'teacher' &&
+      (!currentTeacher ||
+        !getTeacherAssignmentForYear(currentTeacher, lesson.academicYearId).assignedGradeIds.includes(
+          lesson.gradeId
+        ))
+    ) {
+      return;
+    }
+    setDb((prev) => ({
+      ...prev,
+      lessons: prev.lessons.map((l) =>
+        l.id === lessonId
+          ? { ...l, allowRetake, updatedAt: new Date().toISOString() }
+          : l
+      ),
+    }));
+  };
+
   const toggleLessonExplanations = (lessonId: string) => {
     if (!currentUser) return;
     if (!isAuthorizedAdmin && currentUser.role !== 'teacher') return;
@@ -1379,6 +1403,7 @@ export function useAppStore() {
     addLesson,
     updateLessonStatus,
     updateLessonExplanationPolicy,
+    updateLessonRetakePolicy,
     toggleLessonExplanations,
     addExerciseToLesson,
     updateExerciseInLesson,
