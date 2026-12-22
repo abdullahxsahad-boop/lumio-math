@@ -85,6 +85,12 @@ export const KindergartenStudentView: React.FC<StudentExperienceProps> = ({
     ? canStudentAccessLesson(student, requestedLesson)
     : { allowed: false };
   const activeLesson = requestedLesson && lessonAccess.allowed ? requestedLesson : null;
+  const activeLessonSubmitted = activeLesson
+    ? db.quizAttempts.find((a) => a.studentId === student.id && a.lessonId === activeLesson.id && a.status === 'submitted')
+    : undefined;
+  const activeLessonInProgress = activeLesson
+    ? db.quizAttempts.find((a) => a.studentId === student.id && a.lessonId === activeLesson.id && a.status === 'in_progress')
+    : undefined;
 
   const studentScores = db.scores.filter(
     (s) => s.studentId === student.id && s.academicYearId === student.academicYearId
@@ -512,7 +518,11 @@ export const KindergartenStudentView: React.FC<StudentExperienceProps> = ({
               }}
               className="w-full min-h-[60px] py-4 px-5 rounded-3xl bg-emerald-500 hover:bg-emerald-600 text-white text-lg font-extrabold shadow-sm transition flex items-center justify-center gap-2"
             >
-              มาลองตอบคำถามกัน! ({activeLesson.exercises.length} ข้อ)
+              {activeLessonSubmitted
+                ? `ดูดาวที่ได้แล้ว! (${activeLessonSubmitted.score} ดาว)`
+                : activeLessonInProgress
+                  ? `เล่นต่อเลย! (${activeLesson.exercises.length} ข้อ)`
+                  : `มาลองตอบคำถามกัน! (${activeLesson.exercises.length} ข้อ)`}
               <Sparkles className="w-6 h-6 shrink-0" aria-hidden="true" />
             </button>
           )}

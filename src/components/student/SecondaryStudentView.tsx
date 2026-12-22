@@ -90,6 +90,12 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
     ? canStudentAccessLesson(student, requestedLesson)
     : { allowed: false };
   const activeLesson = requestedLesson && lessonAccess.allowed ? requestedLesson : null;
+  const activeLessonSubmitted = activeLesson
+    ? db.quizAttempts.find((a) => a.studentId === student.id && a.lessonId === activeLesson.id && a.status === 'submitted')
+    : undefined;
+  const activeLessonInProgress = activeLesson
+    ? db.quizAttempts.find((a) => a.studentId === student.id && a.lessonId === activeLesson.id && a.status === 'in_progress')
+    : undefined;
 
   const studentScores = db.scores.filter(
     (s) => s.studentId === student.id && s.academicYearId === student.academicYearId
@@ -670,7 +676,11 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
               }}
               className="w-full min-h-[52px] py-3.5 rounded-2xl bg-blue-700 hover:bg-blue-800 text-white font-semibold text-sm shadow-sm transition"
             >
-              เริ่มทำแบบทดสอบ ({activeLesson.exercises.length} ข้อ)
+              {activeLessonSubmitted
+                ? `ดูผลคะแนนเดิม (${activeLessonSubmitted.score}/${activeLessonSubmitted.maxScore})`
+                : activeLessonInProgress
+                  ? `ทำต่อแบบทดสอบ (${activeLesson.exercises.length} ข้อ)`
+                  : `เริ่มทำแบบทดสอบ (${activeLesson.exercises.length} ข้อ)`}
             </button>
           )}
         </main>
