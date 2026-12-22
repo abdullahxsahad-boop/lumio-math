@@ -14,8 +14,33 @@ const CATEGORY_SEARCH_ALIASES: Record<GradeCategory, string[]> = {
   secondary: ['มัธยม', 'มัธยมศึกษา', 'มัธยมศึกษาปีที่', 'ม.', 'secondary'],
 };
 
+const CATEGORY_SHORT_PREFIX: Record<GradeCategory, string> = {
+  kindergarten: 'อ',
+  primary: 'ป',
+  secondary: 'ม',
+};
+
 /**
- * ค้นหาระดับชั้นและห้องเรียนในปึการศึกษาปัจจุบัน (รองรับ "ป.5", "ประถมศึกษาปีที่ 5", "5", "ป.5/1", "MATH-P5A")
+ * Normalize a grade/classroom search string so many typing styles match:
+ * "ป6", "ป.6", "ป 6", "ประถมศึกษาปีที่ 6", "ประถม6", "ป.6/1", "ป6ห้อง1" → "ป6"/"ป6/1"
+ */
+export function normalizeGradeSearch(value: string): string {
+  return value
+    .toLowerCase()
+    .replaceAll('ประถมศึกษาปีที่', 'ป')
+    .replaceAll('ประถมศึกษา', 'ป')
+    .replaceAll('ประถม', 'ป')
+    .replaceAll('มัธยมศึกษาปีที่', 'ม')
+    .replaceAll('มัธยมศึกษา', 'ม')
+    .replaceAll('มัธยม', 'ม')
+    .replaceAll('อนุบาล', 'อ')
+    .replaceAll('ห้อง', '')
+    .replace(/[\s._-]+/g, '');
+}
+
+/**
+ * ค้นหาระดับชั้นและห้องเรียนในปึการศึกษาปัจจุบัน (รองรับ "ป6", "ป.6", "ประถมศึกษาปีที่ 6", "6", "ป.6/1", "MATH-P6A")
+ * คืนผลว่างเมื่อ query ว่าง — หน้า UI ควรแสดงผลลัพธ์หลังผู้ใช้พิมพ์เท่านั้น
  */
 export function searchGradesAndClassrooms(params: {
   grades: GradeLevel[];
@@ -33,29 +58,43 @@ export function searchGradesAndClassrooms(params: {
     (c) => c.isActive && c.academicYearId === academicYearId
   );
 
-  const q = query.trim().toLowerCase();
+  const q = normalizeGradeSearch(query);
   if (!q) {
-    return { matchedGrades: activeGrades, matchedClassrooms: [] };
+    return { matchedGrades: [], matchedClassrooms: [] };
   }
 
   const matchedGrades = activeGrades.filter((g) => {
-    const nameLower = g.name.toLowerCase();
     const numMatch = g.name.match(/(\d+)/)?.[1] ?? '';
+    const short = CATEGORY_SHORT_PREFIX[g.category];
     const aliases = CATEGORY_SEARCH_ALIASES[g.category] ?? [];
-    const expandedNames = aliases.map((a) => `${a}${numMatch}`).concat(aliases.map((a) => `${a} ${numMatch}`));
+    const candidates = [
+      normalizeGradeSearch(g.name),
+      normalizeGradeSearch(`${short}${numMatch}`),
+      normalizeGradeSearch(g.category),
+      ...aliases.map((a) => normalizeGradeSearch(`${a}${numMatch}`)),
+      ...aliases.map((a) => normalizeGradeSearch(a)),
+    ];
 
     return (
-      nameLower.includes(q) ||
       (numMatch !== '' && q === numMatch) ||
-      expandedNames.some((exp) => exp.includes(q) || q.includes(exp.trim()))
+      candidates.some((cand) => cand !== '' && (cand.includes(q) || (cand.length >= 2 && q.includes(cand))))
     );
   });
 
-  const matchedClassrooms = activeClassrooms.filter(
-    (c) =>
-      c.roomName.toLowerCase().includes(q) ||
-      c.joinCode.toLowerCase().includes(q)
-  );
+  const gradeById = new Map(activeGrades.map((g) => [g.id, g]));
+  const matchedClassrooms = activeClassrooms.filter((c) => {
+    const grade = gradeById.get(c.gradeId);
+    const gradeNum = grade?.name.match(/(\d+)/)?.[1] ?? '';
+    const short = grade ? CATEGORY_SHORT_PREFIX[grade.category] : '';
+    const candidates = [
+      normalizeGradeSearch(c.roomName),
+      normalizeGradeSearch(c.joinCode),
+      grade ? normalizeGradeSearch(`${short}${gradeNum}/${c.roomNumber}`) : '',
+      grade ? normalizeGradeSearch(`${short}${gradeNum}${c.roomNumber}`) : '',
+      grade ? normalizeGradeSearch(grade.name) : '',
+    ];
+    return candidates.some((cand) => cand !== '' && cand.includes(q));
+  });
 
   return { matchedGrades, matchedClassrooms };
 }

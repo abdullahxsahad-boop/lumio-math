@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   BookOpen,
   Check,
@@ -408,11 +409,10 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
               เลือกบทบาทผู้ใช้งาน
             </label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {[
                 { id: 'student' as const, label: 'นักเรียน', icon: <GraduationCap className="w-4 h-4" /> },
                 { id: 'teacher' as const, label: 'คุณครู', icon: <BookOpen className="w-4 h-4" /> },
-                { id: 'admin' as const, label: 'ผู้ดูแลระบบ', icon: <ShieldCheck className="w-4 h-4" /> },
               ].map((role) => (
                 <button
                   key={role.id}
@@ -459,7 +459,11 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                     type="text"
                     autoComplete="off"
                     value={classroomQuery}
-                    onFocus={() => setIsClassroomOpen(true)}
+                    aria-expanded={isClassroomOpen && Boolean(classroomQuery.trim())}
+                    aria-haspopup="listbox"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setIsClassroomOpen(false);
+                    }}
                     onChange={(e) => {
                       setClassroomQuery(e.target.value);
                       setSelectedClassroomId('');
@@ -468,7 +472,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                       setIsClassroomOpen(true);
                       setError('');
                     }}
-                    placeholder="พิมพ์เช่น ป.5, ประถมศึกษาปีที่ 5, อ.1, ม.1 หรือ ป.5/1"
+                    placeholder="พิมพ์เช่น ป6, ม3, อ1, ประถม 6 หรือ ป.6/1"
                     className={`w-full pl-10 pr-9 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 ${
                       matchedClassroom
                         ? 'border-blue-400 bg-blue-50/30 font-medium text-slate-900'
@@ -487,11 +491,11 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                   )}
                 </div>
 
-                {isClassroomOpen && !matchedClassroom && (
+                {isClassroomOpen && !matchedClassroom && classroomQuery.trim() && (
                   <div className="absolute z-30 mt-1 w-full rounded-2xl border border-slate-200 bg-white shadow-lg max-h-64 overflow-y-auto py-1.5">
                     {matchedGrades.length === 0 && matchedClassrooms.length === 0 ? (
                       <div className="px-4 py-3 text-xs text-rose-600 font-medium">
-                        ไม่พบระดับชั้นหรือห้องเรียนที่ตรงกับคำค้นหา
+                        ไม่พบห้องเรียนที่ตรงกัน — ลองพิมพ์แบบสั้น ๆ เช่น ป6, ม3 หรือ อ1
                       </div>
                     ) : (
                       <>
@@ -507,7 +511,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                               key={g.id}
                               type="button"
                               onClick={() => handleSelectGrade(g)}
-                              className="w-full text-left px-3.5 py-2 text-sm hover:bg-slate-50 flex items-center justify-between"
+                              className="w-full min-h-[44px] text-left px-3.5 py-2 text-sm hover:bg-slate-50 flex items-center justify-between"
                             >
                               <span className="font-semibold text-slate-900">
                                 {g.name}{' '}
@@ -530,7 +534,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                             key={c.id}
                             type="button"
                             onClick={() => handleSelectClassroom(c)}
-                            className="w-full text-left px-3.5 py-2 text-sm hover:bg-blue-50 flex items-center justify-between"
+                            className="w-full min-h-[44px] text-left px-3.5 py-2 text-sm hover:bg-blue-50 flex items-center justify-between"
                           >
                             <span className="font-semibold text-slate-900">{c.roomName}</span>
                             <span className="font-mono text-xs text-blue-700">{c.joinCode}</span>
@@ -946,6 +950,14 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
 
           {selectedRole === 'admin' && (
             <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => { setSelectedRole('student'); setError(''); }}
+                className="inline-flex items-center gap-1.5 min-h-[44px] text-xs font-semibold text-slate-600 hover:text-slate-900 transition"
+              >
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                กลับไปหน้าเข้าสู่ระบบนักเรียน / คุณครู
+              </button>
               <p className="text-xs font-medium text-slate-600">
                 เข้าสู่ระบบผู้ดูแลโรงเรียนเพื่อจัดการโครงสร้างชั้นเรียนและสิทธิ์ครู (จำกัดผู้ดูแลระบบ 1 บัญชีหลัก):
               </p>
@@ -995,6 +1007,19 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
               <p className="text-[11px] text-slate-500 leading-relaxed">
                 หมายเหตุความปลอดภัย: ระบบไม่อนุญาตให้สมัครผู้ดูแลระบบใหม่จากหน้าสาธารณะ ในโหมดใช้งานจริง (Supabase) ต้องยืนยันตัวตนผ่าน Supabase Auth และ RLS
               </p>
+            </div>
+          )}
+
+          {selectedRole !== 'admin' && (
+            <div className="mt-6 border-t border-slate-200 pt-3 text-center">
+              <button
+                type="button"
+                onClick={() => { setSelectedRole('admin'); setError(''); }}
+                className="inline-flex items-center gap-1.5 min-h-[44px] px-3 text-xs font-semibold text-slate-400 hover:text-slate-700 transition"
+              >
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                เจ้าหน้าที่โรงเรียน • เข้าสู่ระบบผู้ดูแลระบบ
+              </button>
             </div>
           )}
         </div>
