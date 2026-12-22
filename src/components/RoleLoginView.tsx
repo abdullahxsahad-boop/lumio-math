@@ -99,6 +99,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
 
   // Student forgot PIN (self-reset with classroom join code, server weekly limit)
   const [showForgotPin, setShowForgotPin] = useState(false);
+  const [forgotPinCode, setForgotPinCode] = useState('');
   const [resetJoinCode, setResetJoinCode] = useState('');
   const [resetNewPin, setResetNewPin] = useState('');
   const [resetConfirmPin, setResetConfirmPin] = useState('');
@@ -168,6 +169,13 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
     : [];
 
   const selectedStudent = classroomStudents.find((s) => s.id === selectedStudentId) ?? null;
+
+  const studentSteps = [
+    { label: 'ห้องเรียน', done: Boolean(matchedClassroom) },
+    { label: 'นักเรียน', done: isSupabaseMode ? Boolean(studentQuery.trim()) : Boolean(selectedStudent) },
+    { label: 'PIN', done: false },
+  ];
+  const activeStudentStep = studentSteps.findIndex((s) => !s.done);
 
   const filteredSuggestions = filterClassroomStudents({
     students: db.students,
@@ -283,9 +291,8 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
 
   const handleResetPinByJoinCode = async () => {
     setForgotPinMsg(null);
-    const code = studentQuery.trim();
-    if (!matchedClassroom) { setForgotPinMsg({ type: 'err', text: 'กรุณาเลือกห้องเรียนก่อน' }); return; }
-    if (!code) { setForgotPinMsg({ type: 'err', text: 'กรุณากรอกรหัสนักเรียนก่อน' }); return; }
+    const code = forgotPinCode.trim() || studentQuery.trim();
+    if (!code) { setForgotPinMsg({ type: 'err', text: 'กรุณากรอกรหัสนักเรียน' }); return; }
     if (!resetJoinCode.trim()) { setForgotPinMsg({ type: 'err', text: 'กรุณากรอกรหัสเข้าห้องเรียนที่ได้รับจากครู' }); return; }
     if (!/^\d{4,6}$/.test(resetNewPin)) { setForgotPinMsg({ type: 'err', text: 'PIN ใหม่ต้องเป็นตัวเลข 4–6 หลัก' }); return; }
     if (resetNewPin !== resetConfirmPin) { setForgotPinMsg({ type: 'err', text: 'PIN ใหม่และยืนยันไม่ตรงกัน' }); return; }
@@ -427,6 +434,177 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
     .filter((u) => u.role === 'admin' && u.schoolId === db.school.id)
     .slice(0, 1);
   const currentSchoolYear = db.academicYears.find((y) => y.id === currentAcademicYearId);
+
+  if (showForgotTeacher) {
+    return (
+      <div className="min-h-screen bg-paper-grid flex items-center justify-center p-4">
+        <div className="lumio-enter w-full max-w-md bg-white rounded-[28px] border border-slate-200 shadow-[0_24px_70px_rgba(15,23,42,0.12)] p-6 space-y-4">
+          <button
+            type="button"
+            onClick={() => setShowForgotTeacher(false)}
+            className="inline-flex items-center gap-1.5 min-h-[44px] text-xs font-bold text-slate-600 hover:text-slate-900 transition"
+          >
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            กลับไปหน้าเข้าสู่ระบบ
+          </button>
+          <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">
+            <KeyRound className="w-6 h-6" aria-hidden="true" />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">ลืมรหัสผ่าน?</h1>
+            <p className="text-sm text-slate-600 mt-1 leading-relaxed">
+              กรอกอีเมลบัญชีครูของคุณ เราจะส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลนั้น
+              (ขอคืนรหัสผ่านได้สัปดาห์ละ 1 ครั้งต่ออีเมล)
+            </p>
+          </div>
+          <label className="block text-xs font-semibold text-slate-700" htmlFor="forgot-teacher-email">อีเมลครู</label>
+          <input
+            id="forgot-teacher-email"
+            type="email"
+            autoComplete="email"
+            autoFocus
+            value={forgotTeacherEmail}
+            onChange={(e) => setForgotTeacherEmail(e.target.value)}
+            placeholder="อีเมลครูของคุณ"
+            className="w-full px-3.5 py-3 min-h-[52px] rounded-xl border border-slate-300 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
+          />
+          {forgotTeacherMsg && (
+            <div role="alert" className={`p-3 rounded-xl text-xs ${forgotTeacherMsg.type === 'ok' ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' : 'bg-rose-50 border border-rose-200 text-rose-700'}`}>
+              {forgotTeacherMsg.text}
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={isSendingTeacherReset}
+            onClick={async () => {
+              const email = forgotTeacherEmail.trim().toLowerCase();
+              if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setForgotTeacherMsg({ type: 'err', text: 'กรุณากรอกอีเมลให้ถูกต้อง' }); return; }
+              const cooldownKey = `lumio_teacher_pw_reset_${email}`;
+              const last = Number(localStorage.getItem(cooldownKey) ?? 0);
+              const weekMs = 7 * 24 * 3600 * 1000;
+              if (last && Date.now() - last < weekMs) {
+                const days = Math.max(1, Math.ceil((weekMs - (Date.now() - last)) / 86400000));
+                setForgotTeacherMsg({ type: 'err', text: `ขอคืนรหัสผ่านได้สัปดาห์ละ 1 ครั้ง กรุณารออีก ${days} วัน หรือให้ผู้ดูแลระบบตั้งรหัสใหม่ให้` });
+                return;
+              }
+              if (!supabase) { setForgotTeacherMsg({ type: 'err', text: 'ระบบยังไม่ได้เชื่อมต่อ' }); return; }
+              setIsSendingTeacherReset(true);
+              try {
+                const { error } = await supabase.auth.resetPasswordForEmail(email, {
+                  redirectTo: `${window.location.origin}${window.location.pathname}`,
+                });
+                if (error) throw error;
+                localStorage.setItem(cooldownKey, String(Date.now()));
+                setForgotTeacherMsg({ type: 'ok', text: 'ส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลแล้ว กรุณาตรวจสอบกล่องจดหมายและกดลิงก์เพื่อตั้งรหัสใหม่' });
+              } catch {
+                setForgotTeacherMsg({ type: 'err', text: 'ส่งลิงก์ไม่สำเร็จ กรุณาตรวจสอบอีเมลและลองใหม่' });
+              } finally {
+                setIsSendingTeacherReset(false);
+              }
+            }}
+            className="w-full min-h-[52px] py-3 rounded-xl bg-blue-700 disabled:opacity-50 text-white font-bold"
+          >
+            {isSendingTeacherReset ? 'กำลังส่ง...' : 'ส่งลิงก์ตั้งรหัสผ่านใหม่'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (showForgotPin) {
+    return (
+      <div className="min-h-screen bg-paper-grid flex items-center justify-center p-4">
+        <div className="lumio-enter w-full max-w-md bg-white rounded-[28px] border border-slate-200 shadow-[0_24px_70px_rgba(15,23,42,0.12)] p-6 space-y-4">
+          <button
+            type="button"
+            onClick={() => setShowForgotPin(false)}
+            className="inline-flex items-center gap-1.5 min-h-[44px] text-xs font-bold text-slate-600 hover:text-slate-900 transition"
+          >
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            กลับไปหน้าเข้าสู่ระบบ
+          </button>
+          <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">
+            <KeyRound className="w-6 h-6" aria-hidden="true" />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">ลืม PIN?</h1>
+            <p className="text-sm text-slate-600 mt-1 leading-relaxed">
+              ใช้รหัสเข้าห้องเรียนจากครูยืนยันตัวตนเพื่อตั้ง PIN ใหม่
+              {matchedClassroom ? <> ห้องปัจจุบัน: <span className="font-bold text-slate-800">{matchedClassroom.roomName}</span></> : null}
+              {' '}(ทำด้วยตนเองได้สัปดาห์ละ 1 ครั้ง ถ้าไม่สำเร็จให้ผู้ดูแลระบบตั้ง PIN ให้)
+            </p>
+          </div>
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold text-slate-700" htmlFor="forgot-pin-code">รหัสประจำตัวนักเรียน</label>
+            <input
+              id="forgot-pin-code"
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              autoFocus
+              value={forgotPinCode}
+              onChange={(e) => setForgotPinCode(e.target.value)}
+              placeholder="รหัสนักเรียนของคุณ"
+              className="w-full px-3.5 py-3 min-h-[52px] rounded-xl border border-slate-300 text-base font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+            <label className="block text-xs font-semibold text-slate-700" htmlFor="forgot-join-code">รหัสเข้าห้องเรียน</label>
+            <input
+              id="forgot-join-code"
+              type="text"
+              autoComplete="off"
+              value={resetJoinCode}
+              onChange={(e) => setResetJoinCode(e.target.value)}
+              placeholder="รหัสที่ครูแจ้ง เช่น SIM-P6A"
+              className="w-full px-3.5 py-3 min-h-[52px] rounded-xl border border-slate-300 text-base font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5" htmlFor="forgot-new-pin">PIN ใหม่</label>
+                <input
+                  id="forgot-new-pin"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={6}
+                  value={resetNewPin}
+                  onChange={(e) => setResetNewPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="4–6 หลัก"
+                  className="w-full px-3 py-3 min-h-[52px] rounded-xl border border-slate-300 text-base font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5" htmlFor="forgot-confirm-pin">ยืนยัน PIN ใหม่</label>
+                <input
+                  id="forgot-confirm-pin"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={6}
+                  value={resetConfirmPin}
+                  onChange={(e) => setResetConfirmPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="อีกครั้ง"
+                  className="w-full px-3 py-3 min-h-[52px] rounded-xl border border-slate-300 text-base font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+          </div>
+          {forgotPinMsg && (
+            <div role="alert" className={`p-3 rounded-xl text-xs ${forgotPinMsg.type === 'ok' ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' : 'bg-rose-50 border border-rose-200 text-rose-700'}`}>
+              {forgotPinMsg.text}
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={isResettingPin}
+            onClick={handleResetPinByJoinCode}
+            className="w-full min-h-[52px] py-3 rounded-xl bg-blue-700 disabled:opacity-50 text-white font-bold"
+          >
+            {isResettingPin ? 'กำลังตั้ง PIN...' : 'ตั้ง PIN ใหม่'}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (isRecoveryMode) {
     return (
@@ -570,6 +748,33 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
 
           {selectedRole === 'student' && (
             <form onSubmit={handleStudentSubmit} className="space-y-4">
+              <ol className="flex items-center gap-2" aria-label="ขั้นตอนการเข้าสู่ห้องเรียน">
+                {studentSteps.map((step, idx) => (
+                  <React.Fragment key={step.label}>
+                    {idx > 0 && <li aria-hidden="true" className="h-px flex-1 bg-slate-200" />}
+                    <li
+                      className="flex items-center gap-1.5 shrink-0"
+                      aria-current={idx === activeStudentStep ? 'step' : undefined}
+                    >
+                      <span
+                        className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 ${
+                          step.done
+                            ? 'bg-emerald-500 text-white'
+                            : idx === activeStudentStep
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-slate-200 text-slate-500'
+                        }`}
+                      >
+                        {step.done ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : idx + 1}
+                      </span>
+                      <span className={`text-xs font-bold ${idx === activeStudentStep ? 'text-slate-900' : 'text-slate-500'}`}>
+                        {step.label}
+                      </span>
+                    </li>
+                  </React.Fragment>
+                ))}
+              </ol>
+
               {/* Step 1: Grade & Classroom Autocomplete */}
               <div ref={classroomBoxRef} className="relative space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -579,13 +784,30 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                   >
                     1. ค้นหาระดับชั้นหรือห้องเรียน
                   </label>
-                  {matchedClassroom && (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
-                      <Check className="w-3 h-3" /> {matchedClassroom.roomName}
-                    </span>
-                  )}
                 </div>
 
+                {matchedClassroom ? (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-300 bg-blue-50 px-3.5 py-2 min-h-[52px]">
+                    <span className="flex items-center gap-2 min-w-0">
+                      <CheckCircle2 className="w-5 h-5 text-blue-600 shrink-0" aria-hidden="true" />
+                      <span className="font-bold text-sm text-blue-900 truncate">{matchedClassroom.roomName}</span>
+                      {matchedClassroom.joinCode && (
+                        <span className="font-mono text-xs text-blue-600 shrink-0">{matchedClassroom.joinCode}</span>
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleClearClassroom();
+                        requestAnimationFrame(() => document.getElementById('classroom-search-combobox')?.focus());
+                      }}
+                      className="min-h-[44px] px-2 text-xs font-bold text-blue-700 shrink-0"
+                    >
+                      เปลี่ยนห้อง
+                    </button>
+                  </div>
+                ) : (
+                <>
                 <div className="relative">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none" />
                   <input
@@ -710,6 +932,8 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                       </div>
                     )}
                   </div>
+                )}
+                </>
                 )}
               </div>
 
@@ -921,68 +1145,13 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                       </p>
                     )}
                     {isSupabaseMode && (
-                      <div className="mt-1">
-                        <button
-                          type="button"
-                          onClick={() => { setShowForgotPin((v) => !v); setForgotPinMsg(null); }}
-                          className="min-h-[44px] px-1 text-xs font-semibold text-slate-500 underline-offset-2 hover:underline"
-                        >
-                          ลืม PIN?
-                        </button>
-                        {showForgotPin && (
-                          <div className="mt-1 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
-                            <p className="text-xs text-amber-900">
-                              ใช้รหัสเข้าห้องเรียนจากครูยืนยันตัวตนเพื่อตั้ง PIN ใหม่ (ทำด้วยตนเองได้สัปดาห์ละ 1 ครั้ง)
-                            </p>
-                            <input
-                              type="text"
-                              autoComplete="off"
-                              value={resetJoinCode}
-                              onChange={(e) => setResetJoinCode(e.target.value)}
-                              placeholder="รหัสเข้าห้องเรียน เช่น SIM-P6A"
-                              aria-label="รหัสเข้าห้องเรียน"
-                              className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm bg-white font-mono"
-                            />
-                            <div className="grid grid-cols-2 gap-2">
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                autoComplete="off"
-                                maxLength={6}
-                                value={resetNewPin}
-                                onChange={(e) => setResetNewPin(e.target.value.replace(/\D/g, ''))}
-                                placeholder="PIN ใหม่ 4–6 หลัก"
-                                aria-label="PIN ใหม่"
-                                className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm bg-white font-mono"
-                              />
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                autoComplete="off"
-                                maxLength={6}
-                                value={resetConfirmPin}
-                                onChange={(e) => setResetConfirmPin(e.target.value.replace(/\D/g, ''))}
-                                placeholder="ยืนยัน PIN ใหม่"
-                                aria-label="ยืนยัน PIN ใหม่"
-                                className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm bg-white font-mono"
-                              />
-                            </div>
-                            {forgotPinMsg && (
-                              <div role="alert" className={`p-2.5 rounded-lg text-xs ${forgotPinMsg.type === 'ok' ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' : 'bg-rose-50 border border-rose-200 text-rose-700'}`}>
-                                {forgotPinMsg.text}
-                              </div>
-                            )}
-                            <button
-                              type="button"
-                              disabled={isResettingPin}
-                              onClick={handleResetPinByJoinCode}
-                              className="w-full min-h-[44px] py-2.5 rounded-xl bg-white border border-amber-300 text-amber-900 text-sm font-bold disabled:opacity-50"
-                            >
-                              {isResettingPin ? 'กำลังตั้ง PIN...' : 'ตั้ง PIN ใหม่'}
-                            </button>
-                          </div>
-                        )}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => { setForgotPinCode(studentQuery); setForgotPinMsg(null); setShowForgotPin(true); }}
+                        className="mt-1 min-h-[44px] px-1 text-xs font-semibold text-slate-500 underline-offset-2 hover:underline"
+                      >
+                        ลืม PIN?
+                      </button>
                     )}
                   </div>
                 </div>
@@ -1115,65 +1284,12 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                   <div className="text-center">
                     <button
                       type="button"
-                      onClick={() => { setShowForgotTeacher((v) => !v); setForgotTeacherMsg(null); if (!forgotTeacherEmail) setForgotTeacherEmail(staffEmail); }}
+                      onClick={() => { setForgotTeacherMsg(null); setForgotTeacherEmail(staffEmail); setShowForgotTeacher(true); }}
                       className="min-h-[44px] px-2 text-xs font-semibold text-slate-500 underline-offset-2 hover:underline"
                     >
                       ลืมรหัสผ่าน?
                     </button>
                   </div>
-                  {showForgotTeacher && (
-                    <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
-                      <p className="text-xs text-amber-900">
-                        กรอกอีเมลบัญชีครู เราจะส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลนั้น (จำกัดการขอคืนรหัสผ่านสัปดาห์ละ 1 ครั้งต่ออีเมล)
-                      </p>
-                      <input
-                        type="email"
-                        autoComplete="email"
-                        value={forgotTeacherEmail}
-                        onChange={(e) => setForgotTeacherEmail(e.target.value)}
-                        placeholder="อีเมลครูของคุณ"
-                        className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm bg-white"
-                      />
-                      {forgotTeacherMsg && (
-                        <div role="alert" className={`p-2.5 rounded-lg text-xs ${forgotTeacherMsg.type === 'ok' ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' : 'bg-rose-50 border border-rose-200 text-rose-700'}`}>
-                          {forgotTeacherMsg.text}
-                        </div>
-                      )}
-                      <button
-                        type="button"
-                        disabled={isSendingTeacherReset}
-                        onClick={async () => {
-                          const email = forgotTeacherEmail.trim().toLowerCase();
-                          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setForgotTeacherMsg({ type: 'err', text: 'กรุณากรอกอีเมลให้ถูกต้อง' }); return; }
-                          const cooldownKey = `lumio_teacher_pw_reset_${email}`;
-                          const last = Number(localStorage.getItem(cooldownKey) ?? 0);
-                          const weekMs = 7 * 24 * 3600 * 1000;
-                          if (last && Date.now() - last < weekMs) {
-                            const days = Math.max(1, Math.ceil((weekMs - (Date.now() - last)) / 86400000));
-                            setForgotTeacherMsg({ type: 'err', text: `ขอคืนรหัสผ่านได้สัปดาห์ละ 1 ครั้ง กรุณารออีก ${days} วัน หรือให้ผู้ดูแลระบบตั้งรหัสใหม่ให้` });
-                            return;
-                          }
-                          if (!supabase) { setForgotTeacherMsg({ type: 'err', text: 'ระบบยังไม่ได้เชื่อมต่อ' }); return; }
-                          setIsSendingTeacherReset(true);
-                          try {
-                            const { error } = await supabase.auth.resetPasswordForEmail(email, {
-                              redirectTo: `${window.location.origin}${window.location.pathname}`,
-                            });
-                            if (error) throw error;
-                            localStorage.setItem(cooldownKey, String(Date.now()));
-                            setForgotTeacherMsg({ type: 'ok', text: 'ส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลแล้ว กรุณาตรวจสอบกล่องจดหมาย (สัปดาห์ละ 1 ครั้ง)' });
-                          } catch {
-                            setForgotTeacherMsg({ type: 'err', text: 'ส่งลิงก์ไม่สำเร็จ กรุณาตรวจสอบอีเมลและลองใหม่' });
-                          } finally {
-                            setIsSendingTeacherReset(false);
-                          }
-                        }}
-                        className="w-full min-h-[44px] py-2.5 rounded-xl bg-white border border-amber-300 text-amber-900 text-sm font-bold disabled:opacity-50"
-                      >
-                        {isSendingTeacherReset ? 'กำลังส่ง...' : 'ส่งลิงก์ตั้งรหัสผ่านใหม่'}
-                      </button>
-                    </div>
-                  )}
                 </form>
               ) : <>
               <p className="text-xs font-medium text-slate-600">
