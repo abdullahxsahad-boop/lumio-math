@@ -257,6 +257,11 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
     setIsClassroomOpen(false);
     handleClearStudent();
     setError('');
+    requestAnimationFrame(() => {
+      const el = document.getElementById('student-search-combobox');
+      el?.focus();
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   };
 
   const handleClearClassroom = () => {
@@ -272,6 +277,11 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
     setIsDropdownOpen(false);
     setHighlightedIndex(-1);
     setError('');
+    requestAnimationFrame(() => {
+      const el = document.getElementById('student-pin-input');
+      el?.focus();
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   };
 
   const handleClearStudent = () => {
@@ -691,34 +701,6 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
               </p>
             </div>
 
-            <div className="hidden md:block">
-              <p className="text-[11px] font-bold tracking-widest text-blue-300/80 mb-2">ครอบคลุมทุกระดับชั้น</p>
-              <div className="flex flex-wrap gap-1.5">
-                {['อ.1', 'อ.2', 'อ.3', 'ป.1', 'ป.2', 'ป.3', 'ป.4', 'ป.5', 'ป.6', 'ม.1', 'ม.2', 'ม.3', 'ม.4', 'ม.5', 'ม.6'].map((lvl) => (
-                  <span key={lvl} className="rounded-full bg-white/10 border border-white/15 px-2.5 py-1 text-[11px] font-bold text-blue-50">
-                    {lvl}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            <div className="hidden md:block rounded-2xl bg-white/[0.08] border border-white/15 backdrop-blur p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-blue-200">ตัวอย่างบทเรียน</span>
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300">
-                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  ทำเสร็จแล้ว
-                </span>
-              </div>
-              <p className="text-sm font-bold leading-snug">พื้นที่และความยาวรอบรูปสี่เหลี่ยม</p>
-              <div className="h-2 rounded-full bg-white/15 overflow-hidden" role="progressbar" aria-valuenow={67} aria-valuemin={0} aria-valuemax={100} aria-label="ตัวอย่างความคืบหน้าบทเรียน">
-                <div className="h-full w-2/3 rounded-full bg-gradient-to-r from-sky-400 to-emerald-400" />
-              </div>
-              <div className="flex items-center justify-between text-[11px] text-slate-300">
-                <span>บทที่ 2 • คณิตศาสตร์</span>
-                <span className="font-bold text-white">ทำแล้ว 2/3 บท</span>
-              </div>
-            </div>
           </div>
 
           <div className="relative hidden md:block space-y-2.5 pt-6 mt-8 border-t border-white/10 text-[13px] text-slate-200">
@@ -742,16 +724,6 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
             </div>
           </div>
 
-          {selectedRole !== 'admin' && (
-            <button
-              type="button"
-              onClick={() => { setSelectedRole('admin'); setError(''); }}
-              className="relative mt-5 w-full min-h-[48px] hidden md:inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 backdrop-blur text-sm font-bold text-white transition"
-            >
-              <ShieldCheck className="w-5 h-5" aria-hidden="true" />
-              เข้าสู่ระบบผู้ดูแลระบบ
-            </button>
-          )}
         </div>
 
         {/* Right Form Column */}
@@ -860,7 +832,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                 </div>
 
                 {isClassroomOpen && !matchedClassroom && classroomQuery.trim() && (
-                  <div className="absolute z-30 mt-1 w-full rounded-2xl border border-slate-200 bg-white shadow-lg max-h-64 overflow-y-auto py-1.5">
+                  <div className="lumio-enter absolute z-30 mt-1 w-full rounded-2xl border border-slate-200 bg-white shadow-lg max-h-64 overflow-y-auto py-1.5">
                     {matchedGrades.length === 0 && matchedClassrooms.length === 0 ? (
                       <div className="px-4 py-3 text-xs text-rose-600 font-medium">
                         ไม่พบห้องเรียนที่ตรงกัน — ลองพิมพ์แบบสั้น ๆ เช่น ป6, ม3 หรือ อ1
@@ -1069,7 +1041,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                       <div
                         id="student-search-listbox"
                         role="listbox"
-                        className="absolute z-30 mt-1.5 w-full rounded-2xl border border-slate-200 bg-white shadow-lg max-h-60 overflow-y-auto py-1.5"
+                        className="lumio-enter absolute z-30 mt-1.5 w-full rounded-2xl border border-slate-200 bg-white shadow-lg max-h-60 overflow-y-auto py-1.5"
                       >
                         {!studentQuery.trim() ? (
                           <div className="px-4 py-3 text-xs text-slate-500">
@@ -1275,6 +1247,15 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                   </>
                 )}
               </button>
+
+              <button
+                type="button"
+                onClick={() => { setSelectedRole('admin'); setError(''); }}
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-700 hover:border-slate-900 hover:text-slate-900 active:scale-[0.99] transition"
+              >
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                เข้าสู่ระบบผู้ดูแลระบบ
+              </button>
             </form>
           )}
 
@@ -1293,6 +1274,14 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                   <input type="password" autoComplete="current-password" required value={staffPassword} onChange={(e) => setStaffPassword(e.target.value)} className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" />
                   {error && <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">{error}</div>}
                   <button disabled={isAuthenticating} className="w-full py-3 rounded-xl bg-blue-700 disabled:opacity-50 text-white font-semibold">{isAuthenticating ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบครู'}</button>
+                  <button
+                    type="button"
+                    onClick={() => { setSelectedRole('admin'); setError(''); }}
+                    className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-700 hover:border-slate-900 hover:text-slate-900 active:scale-[0.99] transition"
+                  >
+                    <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                    เข้าสู่ระบบผู้ดูแลระบบ
+                  </button>
                   <div className="text-center">
                     <button
                       type="button"
@@ -1400,18 +1389,6 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
             </div>
           )}
 
-          {selectedRole !== 'admin' && (
-            <div className="mt-5 border-t border-slate-200 pt-3 text-center md:hidden">
-              <button
-                type="button"
-                onClick={() => { setSelectedRole('admin'); setError(''); }}
-                className="inline-flex items-center gap-1.5 min-h-[44px] px-3 text-xs font-semibold text-slate-400 hover:text-slate-700 transition"
-              >
-                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                เจ้าหน้าที่โรงเรียน • เข้าสู่ระบบผู้ดูแลระบบ
-              </button>
-            </div>
-          )}
         </div>
       </div>
     </div>
