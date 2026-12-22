@@ -665,7 +665,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
     <div className="min-h-screen bg-paper-grid flex items-center justify-center p-4 sm:p-6">
       <div className="lumio-enter w-full max-w-5xl bg-white rounded-[28px] border border-slate-200/80 shadow-[0_24px_70px_rgba(15,23,42,0.12)] overflow-hidden grid md:grid-cols-12">
         {/* Left Brand Column */}
-        <div className="md:col-span-5 relative overflow-hidden text-white p-6 sm:p-9 flex flex-col justify-between bg-[linear-gradient(150deg,#0b1120_0%,#172554_55%,#1d4ed8_135%)]">
+        <div className="md:col-span-5 relative overflow-hidden text-white p-5 sm:p-9 flex flex-col justify-between bg-[linear-gradient(150deg,#0b1120_0%,#172554_55%,#1d4ed8_135%)]">
           <div aria-hidden="true" className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-blue-500/25 blur-3xl" />
           <div aria-hidden="true" className="pointer-events-none absolute -bottom-32 -left-20 w-80 h-80 rounded-full bg-indigo-500/20 blur-3xl" />
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-[0.13] [background-image:radial-gradient(rgba(255,255,255,0.9)_1px,transparent_1px)] [background-size:22px_22px]" />
@@ -753,7 +753,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
             <button
               type="button"
               onClick={() => { setSelectedRole('admin'); setError(''); }}
-              className="relative mt-5 w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 backdrop-blur text-sm font-bold text-white transition"
+              className="relative mt-5 w-full min-h-[48px] hidden md:inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 backdrop-blur text-sm font-bold text-white transition"
             >
               <ShieldCheck className="w-5 h-5" aria-hidden="true" />
               เข้าสู่ระบบผู้ดูแลระบบ
@@ -847,7 +847,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                       setIsClassroomOpen(true);
                       setError('');
                     }}
-                    placeholder="พิมพ์เช่น ป6, ม3, อ1, ประถม 6 หรือ ป.6/1"
+                    placeholder="พิมพ์ ป6, ม3, อ1 หรือ ป.6/1"
                     className={`w-full pl-10 pr-9 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 ${
                       matchedClassroom
                         ? 'border-blue-400 bg-blue-50/30 font-medium text-slate-900'
@@ -1407,6 +1407,18 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
             </div>
           )}
 
+          {selectedRole !== 'admin' && (
+            <div className="mt-5 border-t border-slate-200 pt-3 text-center md:hidden">
+              <button
+                type="button"
+                onClick={() => { setSelectedRole('admin'); setError(''); }}
+                className="inline-flex items-center gap-1.5 min-h-[44px] px-3 text-xs font-semibold text-slate-400 hover:text-slate-700 transition"
+              >
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                เจ้าหน้าที่โรงเรียน • เข้าสู่ระบบผู้ดูแลระบบ
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>
