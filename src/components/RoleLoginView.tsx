@@ -10,6 +10,8 @@ import {
   GraduationCap,
   KeyRound,
   Loader2,
+  Lock,
+  Mail,
   Search,
   ShieldCheck,
   Users,
@@ -502,7 +504,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                 setIsSendingTeacherReset(false);
               }
             }}
-            className="w-full min-h-[52px] py-3 rounded-xl bg-blue-700 disabled:opacity-50 text-white font-bold"
+            className="w-full min-h-[52px] py-3 rounded-xl bg-[#155EEF] disabled:opacity-50 text-white font-bold"
           >
             {isSendingTeacherReset ? 'กำลังส่ง...' : 'ส่งลิงก์ตั้งรหัสผ่านใหม่'}
           </button>
@@ -597,7 +599,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
             type="button"
             disabled={isResettingPin}
             onClick={handleResetPinByJoinCode}
-            className="w-full min-h-[52px] py-3 rounded-xl bg-blue-700 disabled:opacity-50 text-white font-bold"
+            className="w-full min-h-[52px] py-3 rounded-xl bg-[#155EEF] disabled:opacity-50 text-white font-bold"
           >
             {isResettingPin ? 'กำลังตั้ง PIN...' : 'ตั้ง PIN ใหม่'}
           </button>
@@ -659,7 +661,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                 setIsUpdatingRecovery(false);
               }
             }}
-            className="w-full min-h-[44px] py-3 rounded-xl bg-blue-700 disabled:opacity-50 text-white font-semibold"
+            className="w-full min-h-[44px] py-3 rounded-xl bg-[#155EEF] disabled:opacity-50 text-white font-semibold"
           >
             {isUpdatingRecovery ? 'กำลังตั้งค่า...' : 'ยืนยันตั้งรหัสผ่านใหม่'}
           </button>
@@ -672,14 +674,22 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
     <div className="min-h-screen bg-paper-grid flex items-center justify-center p-4 sm:p-6">
       <div className="lumio-enter w-full max-w-5xl bg-white rounded-[28px] border border-slate-200/80 shadow-[0_24px_70px_rgba(15,23,42,0.12)] overflow-hidden grid md:grid-cols-12">
         {/* Left Brand Column */}
-        <div className="md:col-span-5 bg-[linear-gradient(145deg,#0f172a_0%,#172554_58%,#1e3a8a_100%)] text-white p-6 sm:p-9 flex flex-col justify-between relative overflow-hidden">
-          <div className="space-y-5">
+        <div className="md:col-span-5 bg-[linear-gradient(160deg,#0B1B45_0%,#122C6E_48%,#155EEF_100%)] text-white p-5 sm:p-9 flex flex-col justify-between relative overflow-hidden">
+          <span aria-hidden="true" className="pointer-events-none absolute -right-3 top-24 text-[110px] leading-none font-bold text-white/10 select-none hidden sm:block">π</span>
+          <span aria-hidden="true" className="pointer-events-none absolute right-20 top-10 text-xl text-white/25 select-none hidden sm:block">+</span>
+          <span aria-hidden="true" className="pointer-events-none absolute right-8 bottom-40 text-2xl text-white/20 select-none hidden md:block">÷</span>
+          <span aria-hidden="true" className="pointer-events-none absolute left-6 bottom-64 text-xl text-white/15 select-none hidden md:block">√</span>
+          <span aria-hidden="true" className="pointer-events-none absolute right-28 bottom-24 text-lg text-white/15 select-none hidden md:block">×</span>
+          <div className="space-y-5 relative">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-lg">
+                <div className="w-10 h-10 rounded-xl bg-[#155EEF] text-white flex items-center justify-center font-bold text-lg shadow-lg shadow-blue-900/40">
                   ∑+
                 </div>
-                <span className="text-xl font-bold tracking-tight">LUMIO</span>
+                <div className="flex flex-col leading-tight">
+                  <span className="text-xl font-bold tracking-tight">LUMIO</span>
+                  <span className="text-[10px] tracking-wide text-blue-200">Make Learning More Fun</span>
+                </div>
               </div>
               <span className="text-[11px] px-2.5 py-1 rounded-full bg-white/10 text-slate-200 font-medium">
                 {modeLabel}
@@ -693,24 +703,41 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
               <h1 className="text-2xl font-bold leading-snug">
                 พื้นที่เรียนรู้คณิตศาสตร์สำหรับโรงเรียน
               </h1>
-              <p className="text-sm text-slate-300 mt-2.5 leading-relaxed">
+              <p className="hidden sm:block text-sm text-slate-300 mt-2.5 leading-relaxed">
                 ออกแบบมาเพื่อใช้งานจริงในห้องเรียน แยกสิทธิ์บทเรียนตามระดับชั้นและห้องเรียนอย่างชัดเจน
               </p>
             </div>
+
+            <svg viewBox="0 0 320 170" className="w-full max-w-[320px] mx-auto hidden md:block" role="img" aria-label="นักเรียนกำลังเรียนรู้คณิตศาสตร์">
+              <circle cx="258" cy="32" r="26" fill="rgba(255,255,255,0.08)" />
+              <circle cx="48" cy="132" r="34" fill="rgba(255,255,255,0.06)" />
+              <rect x="150" y="14" width="138" height="80" rx="10" fill="rgba(255,255,255,0.10)" stroke="rgba(255,255,255,0.35)" />
+              <text x="168" y="52" fontSize="22" fill="rgba(255,255,255,0.9)" fontWeight="700">π + √</text>
+              <text x="168" y="78" fontSize="15" fill="rgba(255,255,255,0.65)">3 × 4 = 12</text>
+              <circle cx="88" cy="60" r="17" fill="#FFD9B3" />
+              <path d="M70 56 a18 16 0 0 1 36 0 l0 5 -36 0 z" fill="#1E293B" />
+              <rect x="68" y="79" width="40" height="43" rx="10" fill="#3B82F6" />
+              <rect x="102" y="94" width="36" height="8" rx="4" fill="#FFD9B3" transform="rotate(-18 102 94)" />
+              <rect x="52" y="122" width="124" height="10" rx="5" fill="#0B1B45" opacity="0.55" />
+              <rect x="96" y="104" width="46" height="18" rx="3" fill="#FFFFFF" />
+              <path d="M104 112 h28 M104 117 h20" stroke="#94A3B8" strokeWidth="2" strokeLinecap="round" />
+              <rect x="66" y="132" width="10" height="26" rx="4" fill="#0B1B45" opacity="0.55" />
+              <rect x="96" y="132" width="10" height="26" rx="4" fill="#0B1B45" opacity="0.55" />
+            </svg>
           </div>
 
           <div className="hidden md:block space-y-2.5 pt-8 border-t border-slate-800 text-xs text-slate-300">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>ค้นหาห้องเรียนและรายชื่อนักเรียนได้ทันที</span>
+              <span>คณิตศาสตร์ครอบคลุมทุกระดับ: อนุบาล ประถม มัธยม</span>
             </div>
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>รองรับอนุบาล ประถมศึกษา และมัธยมศึกษา</span>
+              <span>แบบฝึกหัดหลากหลายรูปแบบ พร้อมเฉลย</span>
             </div>
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>ติดตั้งเป็นแอป (PWA) ได้ทั้งมือถือและคอมพิวเตอร์</span>
+              <span>ติดตามผลการเรียนได้แบบเรียลไทม์</span>
             </div>
           </div>
         </div>
@@ -718,13 +745,16 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
         {/* Right Form Column */}
         <div className="md:col-span-7 p-5 sm:p-8">
           <div className="mb-5">
+            <h2 className="text-xl sm:text-2xl font-bold text-[#172554]">เข้าสู่ระบบ / สมัครใช้งาน</h2>
+            <p className="text-sm text-slate-500 mt-1 mb-4">เริ่มต้นการเรียนรู้กับ LUMIO กันเลย!</p>
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
               เลือกบทบาทผู้ใช้งาน
             </label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2" role="tablist" aria-label="บทบาทผู้ใช้งาน">
               {[
                 { id: 'student' as const, label: 'นักเรียน', icon: <GraduationCap className="w-4 h-4" /> },
-                { id: 'teacher' as const, label: 'คุณครู', icon: <BookOpen className="w-4 h-4" /> },
+                { id: 'teacher' as const, label: 'ครู', icon: <BookOpen className="w-4 h-4" /> },
+                { id: 'admin' as const, label: 'ผู้ดูแลระบบ', icon: <ShieldCheck className="w-4 h-4" /> },
               ].map((role) => (
                 <button
                   key={role.id}
@@ -733,10 +763,12 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                     setSelectedRole(role.id);
                     setError('');
                   }}
-                  className={`flex items-center justify-center gap-1.5 sm:gap-2 py-2.5 px-2 sm:px-3 rounded-xl border text-xs font-semibold transition ${
+                  role="tab"
+                  aria-selected={selectedRole === role.id}
+                  className={`min-h-[48px] flex items-center justify-center gap-1.5 sm:gap-2 py-2.5 px-2 sm:px-3 rounded-xl border text-xs font-semibold transition ${
                     selectedRole === role.id
-                      ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
-                      : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                      ? 'border-transparent bg-[#0B1B45] text-white shadow-xs'
+                      : 'border-slate-200 text-slate-600 hover:border-blue-300 hover:text-[#155EEF] hover:bg-blue-50/60'
                   }`}
                 >
                   {role.icon}
@@ -759,9 +791,9 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                       <span
                         className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 ${
                           step.done
-                            ? 'bg-emerald-500 text-white'
+                            ? 'bg-[#10B981] text-white'
                             : idx === activeStudentStep
-                              ? 'bg-indigo-600 text-white'
+                              ? 'bg-[#0B1B45] text-white'
                               : 'bg-slate-200 text-slate-500'
                         }`}
                       >
@@ -829,7 +861,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                       setError('');
                     }}
                     placeholder="พิมพ์เช่น ป6, ม3, อ1, ประถม 6 หรือ ป.6/1"
-                    className={`w-full pl-10 pr-9 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                    className={`w-full pl-10 pr-9 py-3 min-h-[52px] rounded-xl border text-base focus:outline-none focus:ring-2 focus:ring-blue-600 ${
                       matchedClassroom
                         ? 'border-blue-400 bg-blue-50/30 font-medium text-slate-900'
                         : 'border-slate-300 bg-white text-slate-900'
@@ -1035,7 +1067,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                             ? (isSupabaseMode ? 'กรอกรหัสนักเรียนของคุณ' : 'พิมพ์รหัสนักเรียน (เช่น 67001) หรือชื่อ-นามสกุล')
                             : 'เลือกห้องเรียนด้านบนก่อนค้นหารายชื่อ'
                         }
-                        className={`w-full pl-10 pr-9 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-400 ${
+                        className={`w-full pl-10 pr-9 py-3 min-h-[52px] rounded-xl border text-base focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-400 ${
                           selectedStudent
                             ? 'border-emerald-400 bg-emerald-50/30 font-medium text-slate-900'
                             : 'border-slate-300 bg-white text-slate-900'
@@ -1127,7 +1159,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                           setError('');
                         }}
                         placeholder="กรอกรหัส PIN 4–6 หลัก"
-                        className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        className="w-full pl-10 pr-10 py-3 min-h-[52px] rounded-xl border border-slate-300 text-base focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                       <button
                         type="button"
@@ -1252,14 +1284,18 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
 
               <button
                 type="submit"
-                disabled={remainingLockSec > 0}
-                className="w-full py-3 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition"
+                disabled={remainingLockSec > 0 || isAuthenticating}
+                className="w-full py-3 rounded-xl bg-[#155EEF] hover:bg-[#1048C8] disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition"
               >
                 {remainingLockSec > 0 ? (
                   `กรุณารอ ${remainingLockSec} วินาที`
                 ) : (
                   <>
-                    เข้าสู่ห้องเรียน <ArrowRight className="w-4 h-4" />
+                    {isAuthenticating ? (
+                      <><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> กำลังตรวจสอบ...</>
+                    ) : (
+                      <>เข้าสู่ห้องเรียน <ArrowRight className="w-4 h-4" aria-hidden="true" /></>
+                    )}
                   </>
                 )}
               </button>
@@ -1275,12 +1311,18 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                   catch (err) { setError(err instanceof Error ? err.message : 'เข้าสู่ระบบไม่สำเร็จ'); }
                   finally { setIsAuthenticating(false); }
                 }}>
-                  <label className="block text-xs font-semibold text-slate-700">อีเมลครู</label>
-                  <input type="email" autoComplete="username" required value={staffEmail} onChange={(e) => setStaffEmail(e.target.value)} className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" />
-                  <label className="block text-xs font-semibold text-slate-700">รหัสผ่าน</label>
-                  <input type="password" autoComplete="current-password" required value={staffPassword} onChange={(e) => setStaffPassword(e.target.value)} className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" />
+                  <label className="block text-xs font-semibold text-slate-700" htmlFor="teacher-email-input">อีเมลครู</label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                    <input id="teacher-email-input" type="email" autoComplete="username" required value={staffEmail} onChange={(e) => setStaffEmail(e.target.value)} className="w-full pl-10 pr-3 py-3 min-h-[52px] rounded-xl border border-slate-300 text-base focus:outline-none focus:ring-2 focus:ring-blue-600" />
+                  </div>
+                  <label className="block text-xs font-semibold text-slate-700" htmlFor="teacher-password-input">รหัสผ่าน</label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                    <input id="teacher-password-input" type="password" autoComplete="current-password" required value={staffPassword} onChange={(e) => setStaffPassword(e.target.value)} className="w-full pl-10 pr-3 py-3 min-h-[52px] rounded-xl border border-slate-300 text-base focus:outline-none focus:ring-2 focus:ring-blue-600" />
+                  </div>
                   {error && <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">{error}</div>}
-                  <button disabled={isAuthenticating} className="w-full py-3 rounded-xl bg-blue-700 disabled:opacity-50 text-white font-semibold">{isAuthenticating ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบครู'}</button>
+                  <button disabled={isAuthenticating} className="w-full py-3 min-h-[52px] rounded-xl bg-[#155EEF] hover:bg-[#1048C8] disabled:opacity-50 text-white font-semibold flex items-center justify-center gap-2 transition">{isAuthenticating && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}{isAuthenticating ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบครู'}</button>
                   <div className="text-center">
                     <button
                       type="button"
@@ -1346,12 +1388,18 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                   catch (err) { setError(err instanceof Error ? err.message : 'เข้าสู่ระบบไม่สำเร็จ'); }
                   finally { setIsAuthenticating(false); }
                 }}>
-                  <label className="block text-xs font-semibold text-slate-700">อีเมลผู้ดูแลระบบ</label>
-                  <input type="email" autoComplete="username" required value={staffEmail} onChange={(e) => setStaffEmail(e.target.value)} className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" />
-                  <label className="block text-xs font-semibold text-slate-700">รหัสผ่าน</label>
-                  <input type="password" autoComplete="current-password" required value={staffPassword} onChange={(e) => setStaffPassword(e.target.value)} className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" />
+                  <label className="block text-xs font-semibold text-slate-700" htmlFor="admin-email-input">อีเมลผู้ดูแลระบบ</label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                    <input id="admin-email-input" type="email" autoComplete="username" required value={staffEmail} onChange={(e) => setStaffEmail(e.target.value)} className="w-full pl-10 pr-3 py-3 min-h-[52px] rounded-xl border border-slate-300 text-base focus:outline-none focus:ring-2 focus:ring-blue-600" />
+                  </div>
+                  <label className="block text-xs font-semibold text-slate-700" htmlFor="admin-password-input">รหัสผ่าน</label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                    <input id="admin-password-input" type="password" autoComplete="current-password" required value={staffPassword} onChange={(e) => setStaffPassword(e.target.value)} className="w-full pl-10 pr-3 py-3 min-h-[52px] rounded-xl border border-slate-300 text-base focus:outline-none focus:ring-2 focus:ring-blue-600" />
+                  </div>
                   {error && <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">{error}</div>}
-                  <button disabled={isAuthenticating} className="w-full py-3 rounded-xl bg-blue-700 disabled:opacity-50 text-white font-semibold">{isAuthenticating ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบผู้ดูแล'}</button>
+                  <button disabled={isAuthenticating} className="w-full py-3 min-h-[52px] rounded-xl bg-[#155EEF] hover:bg-[#1048C8] disabled:opacity-50 text-white font-semibold flex items-center justify-center gap-2 transition">{isAuthenticating && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}{isAuthenticating ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบผู้ดูแล'}</button>
                 </form>
               ) : admins.length === 0 ? (
                 <div
@@ -1388,18 +1436,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
             </div>
           )}
 
-          {selectedRole !== 'admin' && (
-            <div className="mt-6 border-t border-slate-200 pt-3 text-center">
-              <button
-                type="button"
-                onClick={() => { setSelectedRole('admin'); setError(''); }}
-                className="inline-flex items-center gap-1.5 min-h-[44px] px-3 text-xs font-semibold text-slate-400 hover:text-slate-700 transition"
-              >
-                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                เจ้าหน้าที่โรงเรียน • เข้าสู่ระบบผู้ดูแลระบบ
-              </button>
-            </div>
-          )}
+
         </div>
       </div>
     </div>

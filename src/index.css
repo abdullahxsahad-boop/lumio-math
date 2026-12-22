@@ -2,7 +2,7 @@
 
 :root {
   /* Surface & Canvas */
-  --lumio-bg: #f8fafc;
+  --lumio-bg: #f4f7fc;
   --lumio-surface: #ffffff;
   --lumio-surface-muted: #f1f5f9;
   --lumio-surface-elevated: #ffffff;
@@ -12,19 +12,19 @@
   --lumio-border-strong: #cbd5e1;
 
   /* Typography */
-  --lumio-ink: #0f172a;
+  --lumio-ink: #172554;
   --lumio-ink-secondary: #334155;
   --lumio-muted: #64748b;
 
   /* Brand & Accent */
-  --lumio-primary: #1d4ed8;
-  --lumio-primary-hover: #1e40af;
+  --lumio-primary: #155eef;
+  --lumio-primary-hover: #1048c8;
   --lumio-primary-soft: #eff6ff;
-  --lumio-accent: #4f46e5;
-  --lumio-accent-soft: #eef2ff;
+  --lumio-accent: #3b82f6;
+  --lumio-accent-soft: #eff6ff;
 
   /* Semantic Status */
-  --lumio-success: #15803d;
+  --lumio-success: #10b981;
   --lumio-success-soft: #f0fdf4;
   --lumio-success-border: #bbf7d0;
   --lumio-warning: #b45309;
