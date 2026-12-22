@@ -325,6 +325,16 @@ export class SupabaseDataRepository {
     if (error || !data?.ok) throw new Error(data?.error === 'ACCOUNT_NOT_FOUND' ? 'ไม่พบบัญชีนักเรียนนี้แล้ว' : 'ลบบัญชีนักเรียนไม่สำเร็จ กรุณาลองใหม่');
   }
 
+  async resetTeacherPassword(teacherId: string, newPassword: string): Promise<void> {
+    const { data, error } = await this.client.functions.invoke('staff-admin', { body: { action: 'resetTeacherPassword', teacherId, newPassword } });
+    if (error || !data?.ok) throw new Error(data?.error === 'ACCOUNT_NOT_FOUND' ? 'ไม่พบบัญชีครูนี้แล้ว' : 'รีเซ็ตรหัสผ่านครูไม่สำเร็จ กรุณาลองใหม่');
+  }
+
+  async resetStudentPin(studentId: string, newPin: string): Promise<void> {
+    const { data, error } = await this.client.functions.invoke('staff-admin', { body: { action: 'resetStudentPin', studentId, newPin } });
+    if (error || !data?.ok) throw new Error(data?.error === 'ACCOUNT_NOT_FOUND' ? 'ไม่พบบัญชีนักเรียนนี้แล้ว' : 'รีเซ็ต PIN นักเรียนไม่สำเร็จ กรุณาลองใหม่');
+  }
+
   async authenticateStudent(schoolCode: string, studentCode: string, pin: string): Promise<string> {
     const { data, error } = await this.client.functions.invoke('student-pin-auth', {
       body: { action: 'login', schoolCode, studentCode, pin },

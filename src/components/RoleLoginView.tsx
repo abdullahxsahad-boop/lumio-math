@@ -22,6 +22,7 @@ import {
 } from '../services/gradeClassroomService';
 import { AppDatabase, GradeCategory, GradeLevel, StudentRecord, UserRole } from '../types';
 import { verifyPin } from '../utils/pinHash';
+import { supabase } from '../services/supabaseClient';
 
 interface RoleLoginViewProps {
   db: AppDatabase;
@@ -89,6 +90,35 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
   );
   const [lockoutUntilByStudent, setLockoutUntilByStudent] = useState<Record<string, number>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Teacher forgot-password (email link, weekly cooldown per email on this device)
+  const [showForgotTeacher, setShowForgotTeacher] = useState(false);
+  const [forgotTeacherEmail, setForgotTeacherEmail] = useState('');
+  const [forgotTeacherMsg, setForgotTeacherMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [isSendingTeacherReset, setIsSendingTeacherReset] = useState(false);
+
+  // Student forgot PIN (self-reset with classroom join code, server weekly limit)
+  const [showForgotPin, setShowForgotPin] = useState(false);
+  const [resetJoinCode, setResetJoinCode] = useState('');
+  const [resetNewPin, setResetNewPin] = useState('');
+  const [resetConfirmPin, setResetConfirmPin] = useState('');
+  const [forgotPinMsg, setForgotPinMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [isResettingPin, setIsResettingPin] = useState(false);
+
+  // Password-recovery landing (clicked email reset link)
+  const [isRecoveryMode, setIsRecoveryMode] = useState(false);
+  const [recoveryPassword, setRecoveryPassword] = useState('');
+  const [recoveryConfirm, setRecoveryConfirm] = useState('');
+  const [recoveryMsg, setRecoveryMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [isUpdatingRecovery, setIsUpdatingRecovery] = useState(false);
+
+  useEffect(() => {
+    if (!supabase) return;
+    const { data: subscription } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') setIsRecoveryMode(true);
+    });
+    return () => subscription.subscription.unsubscribe();
+  }, []);
 
   // New Student Registration state
   const [firstName, setFirstName] = useState('');
@@ -251,6 +281,48 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
     setHighlightedIndex(-1);
   };
 
+  const handleResetPinByJoinCode = async () => {
+    setForgotPinMsg(null);
+    const code = studentQuery.trim();
+    if (!matchedClassroom) { setForgotPinMsg({ type: 'err', text: 'กรุณาเลือกห้องเรียนก่อน' }); return; }
+    if (!code) { setForgotPinMsg({ type: 'err', text: 'กรุณากรอกรหัสนักเรียนก่อน' }); return; }
+    if (!resetJoinCode.trim()) { setForgotPinMsg({ type: 'err', text: 'กรุณากรอกรหัสเข้าห้องเรียนที่ได้รับจากครู' }); return; }
+    if (!/^\d{4,6}$/.test(resetNewPin)) { setForgotPinMsg({ type: 'err', text: 'PIN ใหม่ต้องเป็นตัวเลข 4–6 หลัก' }); return; }
+    if (resetNewPin !== resetConfirmPin) { setForgotPinMsg({ type: 'err', text: 'PIN ใหม่และยืนยันไม่ตรงกัน' }); return; }
+    if (!supabase) { setForgotPinMsg({ type: 'err', text: 'ระบบยังไม่ได้เชื่อมต่อ กรุณาลองใหม่' }); return; }
+    setIsResettingPin(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('student-pin-auth', {
+        body: {
+          action: 'resetPin',
+          schoolCode: db.school.code,
+          studentCode: code,
+          joinCode: resetJoinCode.trim(),
+          newPin: resetNewPin,
+        },
+      });
+      if (error || !data?.ok) {
+        if (data?.error === 'RESET_LIMITED') {
+          setForgotPinMsg({ type: 'err', text: `รีเซ็ต PIN ด้วยตนเองได้สัปดาห์ละ 1 ครั้ง กรุณารออีก ${data.retryAfterDays ?? 7} วัน หรือให้ผู้ดูแลระบบตั้ง PIN ให้` });
+        } else if (data?.error === 'INVALID_JOIN_CODE') {
+          setForgotPinMsg({ type: 'err', text: 'รหัสเข้าห้องเรียนไม่ถูกต้อง' });
+        } else {
+          setForgotPinMsg({ type: 'err', text: 'ตั้ง PIN ใหม่ไม่สำเร็จ กรุณาตรวจสอบข้อมูลและลองใหม่' });
+        }
+        return;
+      }
+      setForgotPinMsg({ type: 'ok', text: 'ตั้ง PIN ใหม่สำเร็จ ใช้ PIN ใหม่เข้าสู่ระบบได้เลย' });
+      setResetJoinCode('');
+      setResetNewPin('');
+      setResetConfirmPin('');
+      setPinInput('');
+    } catch {
+      setForgotPinMsg({ type: 'err', text: 'ตั้ง PIN ใหม่ไม่สำเร็จ กรุณาลองใหม่' });
+    } finally {
+      setIsResettingPin(false);
+    }
+  };
+
   const handleStudentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -355,6 +427,68 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
     .filter((u) => u.role === 'admin' && u.schoolId === db.school.id)
     .slice(0, 1);
   const currentSchoolYear = db.academicYears.find((y) => y.id === currentAcademicYearId);
+
+  if (isRecoveryMode) {
+    return (
+      <div className="min-h-screen bg-paper-grid flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-4">
+          <h1 className="text-lg font-bold text-slate-900">ตั้งรหัสผ่านใหม่</h1>
+          <p className="text-sm text-slate-600">
+            จากลิงก์รีเซ็ตรหัสผ่านทางอีเมล กรุณาตั้งรหัสผ่านใหม่สำหรับบัญชีครู/ผู้ดูแลของคุณ
+          </p>
+          <label className="block text-xs font-semibold text-slate-700" htmlFor="recovery-password">รหัสผ่านใหม่ (อย่างน้อย 12 ตัว)</label>
+          <input
+            id="recovery-password"
+            type="password"
+            autoComplete="new-password"
+            value={recoveryPassword}
+            onChange={(e) => setRecoveryPassword(e.target.value)}
+            className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm"
+          />
+          <label className="block text-xs font-semibold text-slate-700" htmlFor="recovery-confirm">ยืนยันรหัสผ่านใหม่</label>
+          <input
+            id="recovery-confirm"
+            type="password"
+            autoComplete="new-password"
+            value={recoveryConfirm}
+            onChange={(e) => setRecoveryConfirm(e.target.value)}
+            className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm"
+          />
+          {recoveryMsg && (
+            <div role="alert" className={`p-3 rounded-xl text-xs ${recoveryMsg.type === 'ok' ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' : 'bg-rose-50 border border-rose-200 text-rose-700'}`}>
+              {recoveryMsg.text}
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={isUpdatingRecovery}
+            onClick={async () => {
+              if (recoveryPassword.length < 12) { setRecoveryMsg({ type: 'err', text: 'รหัสผ่านใหม่ต้องอย่างน้อย 12 ตัวอักษร' }); return; }
+              if (recoveryPassword !== recoveryConfirm) { setRecoveryMsg({ type: 'err', text: 'รหัสผ่านและยืนยันไม่ตรงกัน' }); return; }
+              if (!supabase) { setRecoveryMsg({ type: 'err', text: 'ระบบยังไม่ได้เชื่อมต่อ' }); return; }
+              setIsUpdatingRecovery(true);
+              try {
+                const { error } = await supabase.auth.updateUser({ password: recoveryPassword });
+                if (error) throw error;
+                setRecoveryMsg({ type: 'ok', text: 'ตั้งรหัสผ่านใหม่สำเร็จ กำลังกลับไปหน้าเข้าสู่ระบบ...' });
+                await supabase.auth.signOut();
+                setIsRecoveryMode(false);
+                setRecoveryPassword('');
+                setRecoveryConfirm('');
+              } catch (err) {
+                setRecoveryMsg({ type: 'err', text: err instanceof Error ? err.message : 'ตั้งรหัสผ่านใหม่ไม่สำเร็จ' });
+              } finally {
+                setIsUpdatingRecovery(false);
+              }
+            }}
+            className="w-full min-h-[44px] py-3 rounded-xl bg-blue-700 disabled:opacity-50 text-white font-semibold"
+          >
+            {isUpdatingRecovery ? 'กำลังตั้งค่า...' : 'ยืนยันตั้งรหัสผ่านใหม่'}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-paper-grid flex items-center justify-center p-4 sm:p-6">
@@ -786,6 +920,70 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                         <span className="font-bold text-slate-700">1234</span> เพื่อทดสอบ
                       </p>
                     )}
+                    {isSupabaseMode && (
+                      <div className="mt-1">
+                        <button
+                          type="button"
+                          onClick={() => { setShowForgotPin((v) => !v); setForgotPinMsg(null); }}
+                          className="min-h-[44px] px-1 text-xs font-semibold text-slate-500 underline-offset-2 hover:underline"
+                        >
+                          ลืม PIN?
+                        </button>
+                        {showForgotPin && (
+                          <div className="mt-1 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                            <p className="text-xs text-amber-900">
+                              ใช้รหัสเข้าห้องเรียนจากครูยืนยันตัวตนเพื่อตั้ง PIN ใหม่ (ทำด้วยตนเองได้สัปดาห์ละ 1 ครั้ง)
+                            </p>
+                            <input
+                              type="text"
+                              autoComplete="off"
+                              value={resetJoinCode}
+                              onChange={(e) => setResetJoinCode(e.target.value)}
+                              placeholder="รหัสเข้าห้องเรียน เช่น SIM-P6A"
+                              aria-label="รหัสเข้าห้องเรียน"
+                              className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm bg-white font-mono"
+                            />
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                autoComplete="off"
+                                maxLength={6}
+                                value={resetNewPin}
+                                onChange={(e) => setResetNewPin(e.target.value.replace(/\D/g, ''))}
+                                placeholder="PIN ใหม่ 4–6 หลัก"
+                                aria-label="PIN ใหม่"
+                                className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm bg-white font-mono"
+                              />
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                autoComplete="off"
+                                maxLength={6}
+                                value={resetConfirmPin}
+                                onChange={(e) => setResetConfirmPin(e.target.value.replace(/\D/g, ''))}
+                                placeholder="ยืนยัน PIN ใหม่"
+                                aria-label="ยืนยัน PIN ใหม่"
+                                className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm bg-white font-mono"
+                              />
+                            </div>
+                            {forgotPinMsg && (
+                              <div role="alert" className={`p-2.5 rounded-lg text-xs ${forgotPinMsg.type === 'ok' ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' : 'bg-rose-50 border border-rose-200 text-rose-700'}`}>
+                                {forgotPinMsg.text}
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isResettingPin}
+                              onClick={handleResetPinByJoinCode}
+                              className="w-full min-h-[44px] py-2.5 rounded-xl bg-white border border-amber-300 text-amber-900 text-sm font-bold disabled:opacity-50"
+                            >
+                              {isResettingPin ? 'กำลังตั้ง PIN...' : 'ตั้ง PIN ใหม่'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -914,6 +1112,68 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                   <input type="password" autoComplete="current-password" required value={staffPassword} onChange={(e) => setStaffPassword(e.target.value)} className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" />
                   {error && <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">{error}</div>}
                   <button disabled={isAuthenticating} className="w-full py-3 rounded-xl bg-blue-700 disabled:opacity-50 text-white font-semibold">{isAuthenticating ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบครู'}</button>
+                  <div className="text-center">
+                    <button
+                      type="button"
+                      onClick={() => { setShowForgotTeacher((v) => !v); setForgotTeacherMsg(null); if (!forgotTeacherEmail) setForgotTeacherEmail(staffEmail); }}
+                      className="min-h-[44px] px-2 text-xs font-semibold text-slate-500 underline-offset-2 hover:underline"
+                    >
+                      ลืมรหัสผ่าน?
+                    </button>
+                  </div>
+                  {showForgotTeacher && (
+                    <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                      <p className="text-xs text-amber-900">
+                        กรอกอีเมลบัญชีครู เราจะส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลนั้น (จำกัดการขอคืนรหัสผ่านสัปดาห์ละ 1 ครั้งต่ออีเมล)
+                      </p>
+                      <input
+                        type="email"
+                        autoComplete="email"
+                        value={forgotTeacherEmail}
+                        onChange={(e) => setForgotTeacherEmail(e.target.value)}
+                        placeholder="อีเมลครูของคุณ"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm bg-white"
+                      />
+                      {forgotTeacherMsg && (
+                        <div role="alert" className={`p-2.5 rounded-lg text-xs ${forgotTeacherMsg.type === 'ok' ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' : 'bg-rose-50 border border-rose-200 text-rose-700'}`}>
+                          {forgotTeacherMsg.text}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isSendingTeacherReset}
+                        onClick={async () => {
+                          const email = forgotTeacherEmail.trim().toLowerCase();
+                          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setForgotTeacherMsg({ type: 'err', text: 'กรุณากรอกอีเมลให้ถูกต้อง' }); return; }
+                          const cooldownKey = `lumio_teacher_pw_reset_${email}`;
+                          const last = Number(localStorage.getItem(cooldownKey) ?? 0);
+                          const weekMs = 7 * 24 * 3600 * 1000;
+                          if (last && Date.now() - last < weekMs) {
+                            const days = Math.max(1, Math.ceil((weekMs - (Date.now() - last)) / 86400000));
+                            setForgotTeacherMsg({ type: 'err', text: `ขอคืนรหัสผ่านได้สัปดาห์ละ 1 ครั้ง กรุณารออีก ${days} วัน หรือให้ผู้ดูแลระบบตั้งรหัสใหม่ให้` });
+                            return;
+                          }
+                          if (!supabase) { setForgotTeacherMsg({ type: 'err', text: 'ระบบยังไม่ได้เชื่อมต่อ' }); return; }
+                          setIsSendingTeacherReset(true);
+                          try {
+                            const { error } = await supabase.auth.resetPasswordForEmail(email, {
+                              redirectTo: `${window.location.origin}${window.location.pathname}`,
+                            });
+                            if (error) throw error;
+                            localStorage.setItem(cooldownKey, String(Date.now()));
+                            setForgotTeacherMsg({ type: 'ok', text: 'ส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลแล้ว กรุณาตรวจสอบกล่องจดหมาย (สัปดาห์ละ 1 ครั้ง)' });
+                          } catch {
+                            setForgotTeacherMsg({ type: 'err', text: 'ส่งลิงก์ไม่สำเร็จ กรุณาตรวจสอบอีเมลและลองใหม่' });
+                          } finally {
+                            setIsSendingTeacherReset(false);
+                          }
+                        }}
+                        className="w-full min-h-[44px] py-2.5 rounded-xl bg-white border border-amber-300 text-amber-900 text-sm font-bold disabled:opacity-50"
+                      >
+                        {isSendingTeacherReset ? 'กำลังส่ง...' : 'ส่งลิงก์ตั้งรหัสผ่านใหม่'}
+                      </button>
+                    </div>
+                  )}
                 </form>
               ) : <>
               <p className="text-xs font-medium text-slate-600">

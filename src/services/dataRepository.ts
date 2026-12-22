@@ -25,6 +25,8 @@ export interface DataRepository {
   createTeacherAccount(input: { fullName: string; email: string; password: string }): Promise<void>;
   deleteTeacherAccount(teacherId: string): Promise<void>;
   deleteStudentAccount(studentId: string): Promise<void>;
+  resetTeacherPassword(teacherId: string, newPassword: string): Promise<void>;
+  resetStudentPin(studentId: string, newPin: string): Promise<void>;
 }
 
 const STORAGE_KEY = 'lumio_math_db_v3';
@@ -194,6 +196,8 @@ export class LocalStorageAdapter implements DataRepository {
   async createTeacherAccount(): Promise<void> { throw new Error('Local demo ใช้การสร้างบัญชีตัวอย่าง'); }
   async deleteTeacherAccount(): Promise<void> { throw new Error('Local demo ลบบัญชีผ่าน state ของแอป'); }
   async deleteStudentAccount(): Promise<void> { throw new Error('Local demo ลบบัญชีผ่าน state ของแอป'); }
+  async resetTeacherPassword(): Promise<void> { throw new Error('Local demo ไม่ใช้รหัสผ่านครู'); }
+  async resetStudentPin(): Promise<void> { throw new Error('Local demo รีเซ็ต PIN ผ่าน state ของแอป'); }
 }
 
 /**
@@ -294,6 +298,8 @@ export class ExcelFileAdapter implements DataRepository {
   async createTeacherAccount(): Promise<void> { throw new Error('โหมด Excel ใช้การสร้างบัญชีตัวอย่าง'); }
   async deleteTeacherAccount(): Promise<void> { throw new Error('โหมด Excel ลบบัญชีผ่าน state ของแอป'); }
   async deleteStudentAccount(): Promise<void> { throw new Error('โหมด Excel ลบบัญชีผ่าน state ของแอป'); }
+  async resetTeacherPassword(): Promise<void> { throw new Error('โหมด Excel ไม่ใช้รหัสผ่านครู'); }
+  async resetStudentPin(): Promise<void> { throw new Error('โหมด Excel รีเซ็ต PIN ผ่าน state ของแอป'); }
 }
 
 export class SupabaseAdapter implements DataRepository {
@@ -352,6 +358,8 @@ export class SupabaseAdapter implements DataRepository {
   createTeacherAccount(input: { fullName: string; email: string; password: string }): Promise<void> { return this.remote.createTeacherAccount(input); }
   deleteTeacherAccount(teacherId: string): Promise<void> { return this.remote.deleteTeacherAccount(teacherId); }
   deleteStudentAccount(studentId: string): Promise<void> { return this.remote.deleteStudentAccount(studentId); }
+  resetTeacherPassword(teacherId: string, newPassword: string): Promise<void> { return this.remote.resetTeacherPassword(teacherId, newPassword); }
+  resetStudentPin(studentId: string, newPin: string): Promise<void> { return this.remote.resetStudentPin(studentId, newPin); }
 }
 
 export function createDataRepository(): DataRepository {

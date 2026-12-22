@@ -77,6 +77,8 @@ export function App() {
     updateTeacherAssignments,
     deleteTeacher,
     deleteStudent,
+    resetTeacherPassword,
+    resetStudentPin,
     transferOrUpdateStudent,
     applyRestoredDatabase,
     resetDemoData,
@@ -168,6 +170,8 @@ export function App() {
           onUpdateTeacherAssignments={updateTeacherAssignments}
           onDeleteTeacher={deleteTeacher}
           onDeleteStudent={deleteStudent}
+          onResetTeacherPassword={resetTeacherPassword}
+          onResetStudentPin={resetStudentPin}
           onUpdateLessonStatus={updateLessonStatus}
           onUpdateLessonExplanationPolicy={updateLessonExplanationPolicy}
           onTransferOrUpdateStudent={transferOrUpdateStudent}

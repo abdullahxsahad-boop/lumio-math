@@ -1224,6 +1224,33 @@ export function useAppStore() {
     });
   };
 
+  const resetTeacherPassword = async (teacherId: string, newPassword: string): Promise<void> => {
+    if (!isAuthorizedAdmin) throw new Error('เฉพาะผู้ดูแลระบบเท่านั้นที่ตั้งรหัสผ่านครูใหม่ได้');
+    if (!db.teachers.some((t) => t.id === teacherId)) throw new Error('ไม่พบบัญชีครูนี้แล้ว');
+    if (newPassword.length < 12) throw new Error('รหัสผ่านใหม่ต้องอย่างน้อย 12 ตัวอักษร');
+    if (repository.mode === 'supabase') {
+      await repository.resetTeacherPassword(teacherId, newPassword);
+    }
+    // Local/demo modes have no teacher passwords; nothing else to persist.
+  };
+
+  const resetStudentPin = async (studentId: string, newPin: string): Promise<void> => {
+    if (!isAuthorizedAdmin) throw new Error('เฉพาะผู้ดูแลระบบเท่านั้นที่ตั้ง PIN นักเรียนใหม่ได้');
+    if (!/^\d{4,6}$/.test(newPin)) throw new Error('PIN ใหม่ต้องเป็นตัวเลข 4–6 หลัก');
+    if (!db.students.some((s) => s.id === studentId)) throw new Error('ไม่พบบัญชีนักเรียนนี้แล้ว');
+    if (repository.mode === 'supabase') {
+      await repository.resetStudentPin(studentId, newPin);
+      const loaded = await repository.loadDatabaseAsync();
+      setDb({ ...loaded, users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id) });
+      return;
+    }
+    const pinHash = hashPin(newPin);
+    setDb((prev) => ({
+      ...prev,
+      students: prev.students.map((s) => (s.id === studentId ? { ...s, pinHash } : s)),
+    }));
+  };
+
   const transferOrUpdateStudent = (
     studentId: string,
     updates: { classroomId?: string; status?: StudentStatus; academicYearId?: string }
@@ -1374,6 +1401,8 @@ export function useAppStore() {
     updateTeacherAssignments,
     deleteTeacher,
     deleteStudent,
+    resetTeacherPassword,
+    resetStudentPin,
     transferOrUpdateStudent,
     applyRestoredDatabase,
     resetDemoData,

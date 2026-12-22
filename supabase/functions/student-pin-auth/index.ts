@@ -149,6 +149,49 @@ Deno.serve(async (request) => {
       return json({ session, schoolCode }, 200, origin);
     }
 
+    if (action === "resetPin") {
+      const { schoolCode, studentCode, joinCode, newPin } = body ?? {};
+      if (
+        typeof schoolCode !== "string" || typeof studentCode !== "string" ||
+        typeof joinCode !== "string" || !joinCode.trim() ||
+        typeof newPin !== "string" || !/^\d{4,6}$/.test(newPin)
+      ) {
+        return json({ error: "INVALID_RESET_PIN_REQUEST" }, 400, origin);
+      }
+      const { data: school } = await admin.from("schools").select("id").eq("code", schoolCode.trim()).maybeSingle();
+      const { data: student } = school
+        ? await admin.from("students").select("id,classroom_id").eq("school_id", school.id).eq("student_code", studentCode.trim()).maybeSingle()
+        : { data: null };
+      if (!student) return json({ error: "INVALID_RESET_REQUEST" }, 400, origin);
+      const { data: room } = await admin.from("classrooms").select("join_code").eq("id", student.classroom_id).maybeSingle();
+      if (!room || !classroomJoinCodeMatches(joinCode, room.join_code)) {
+        const failed = await check(true);
+        if (failed.error) throw failed.error;
+        return json({ error: "INVALID_JOIN_CODE" }, 403, origin);
+      }
+      const subjectKey = `student:${student.id}`;
+      const { data: prior } = await admin.from("credential_reset_requests")
+        .select("last_requested_at,request_count").eq("subject_key", subjectKey).maybeSingle();
+      const weekMs = 7 * 24 * 3600 * 1000;
+      if (prior?.last_requested_at) {
+        const elapsed = Date.now() - new Date(prior.last_requested_at).getTime();
+        if (elapsed < weekMs) {
+          return json(
+            { error: "RESET_LIMITED", retryAfterDays: Math.max(1, Math.ceil((weekMs - elapsed) / 86400000)) },
+            429, origin,
+          );
+        }
+      }
+      const updated = await admin.from("students").update({ pin_hash: await hashPin(newPin) }).eq("id", student.id);
+      if (updated.error) throw updated.error;
+      await admin.from("credential_reset_requests").upsert(
+        { subject_key: subjectKey, last_requested_at: new Date().toISOString(), request_count: ((prior?.request_count as number) ?? 0) + 1 },
+        { onConflict: "subject_key" },
+      );
+      await check(false, true);
+      return json({ ok: true }, 200, origin);
+    }
+
     if (action !== "login" || typeof body?.schoolCode !== "string" || typeof body?.studentCode !== "string" || typeof body?.pin !== "string") {
       return json({ error: "INVALID_REQUEST" }, 400, origin);
     }

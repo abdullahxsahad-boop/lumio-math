@@ -15,6 +15,7 @@ import {
   Edit3,
   FileBarChart2,
   FileSpreadsheet,
+  KeyRound,
   Layers,
   LayoutDashboard,
   Plus,
@@ -117,6 +118,8 @@ interface AdminViewProps {
   ) => void;
   onDeleteTeacher: (teacherId: string) => Promise<void>;
   onDeleteStudent: (studentId: string) => Promise<void>;
+  onResetTeacherPassword: (teacherId: string, newPassword: string) => Promise<void>;
+  onResetStudentPin: (studentId: string, newPin: string) => Promise<void>;
   onUpdateLessonStatus: (lessonId: string, status: LessonStatus) => ActionResult;
   onUpdateLessonExplanationPolicy: (lessonId: string, policy: ExplanationPolicy) => void;
   onTransferOrUpdateStudent: (
@@ -243,6 +246,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onUpdateTeacherAssignments,
   onDeleteTeacher,
   onDeleteStudent,
+  onResetTeacherPassword,
+  onResetStudentPin,
   onUpdateLessonStatus,
   onUpdateLessonExplanationPolicy,
   onTransferOrUpdateStudent,
@@ -311,6 +316,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [deleteTeacherTarget, setDeleteTeacherTarget] = useState<{ id: string; fullName: string } | null>(null);
   const [deleteStudentTarget, setDeleteStudentTarget] = useState<{ studentId: string; name: string; code: string; roomName: string } | null>(null);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [resetTeacherTarget, setResetTeacherTarget] = useState<{ id: string; fullName: string } | null>(null);
+  const [resetStudentTarget, setResetStudentTarget] = useState<{ studentId: string; name: string; code: string } | null>(null);
+  const [newTeacherPassword, setNewTeacherPassword] = useState('');
+  const [newStudentPin, setNewStudentPin] = useState('');
+  const [isResettingCredential, setIsResettingCredential] = useState(false);
   const [archiveYearTargetId, setArchiveYearTargetId] = useState<string | null>(null);
   const [yearFeedback, setYearFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -1571,6 +1581,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               <button
                                 type="button"
                                 disabled={isSelectedYearArchived}
+                                onClick={() => { setResetTeacherTarget({ id: t.id, fullName: t.fullName }); setNewTeacherPassword(''); }}
+                                aria-label={`ตั้งรหัสผ่านใหม่ให้ครู ${t.fullName}`}
+                                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1 px-3 rounded-xl border border-amber-200 bg-white text-amber-700 text-xs font-bold hover:bg-amber-50 disabled:opacity-50 transition"
+                              >
+                                <KeyRound className="w-4 h-4" aria-hidden="true" />
+                                รีเซ็ตรหัสผ่าน
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSelectedYearArchived}
                                 onClick={() => setDeleteTeacherTarget({ id: t.id, fullName: t.fullName })}
                                 aria-label={`ลบบัญชีครู ${t.fullName}`}
                                 className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1 px-3 rounded-xl border border-rose-200 bg-white text-rose-600 text-xs font-bold hover:bg-rose-50 disabled:opacity-50 transition"
@@ -1762,6 +1782,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             <button
                               type="button"
                               disabled={isSelectedYearArchived}
+                              onClick={() => { setResetStudentTarget({ studentId: stu.id, name: `${stu.firstName} ${stu.lastName}`, code: stu.studentCode }); setNewStudentPin(''); }}
+                              aria-label={`ตั้ง PIN ใหม่ให้นักเรียน ${stu.firstName} ${stu.lastName}`}
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-amber-200 bg-white text-amber-700 hover:bg-amber-50 disabled:opacity-50 transition"
+                            >
+                              <KeyRound className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSelectedYearArchived}
                               onClick={() => setDeleteStudentTarget({
                                 studentId: stu.id,
                                 name: `${stu.firstName} ${stu.lastName}`,
@@ -1911,6 +1940,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               </select>
                             </td>
                             <td className="px-3 py-2.5">
+                              <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isSelectedYearArchived}
+                                onClick={() => { setResetStudentTarget({ studentId: stu.id, name: `${stu.firstName} ${stu.lastName}`, code: stu.studentCode }); setNewStudentPin(''); }}
+                                aria-label={`ตั้ง PIN ใหม่ให้นักเรียน ${stu.firstName} ${stu.lastName}`}
+                                className="min-h-[44px] inline-flex items-center gap-1.5 px-3 rounded-xl border border-amber-200 bg-white text-amber-700 text-xs font-bold hover:bg-amber-50 disabled:opacity-50 transition"
+                              >
+                                <KeyRound className="w-4 h-4" aria-hidden="true" />
+                                รีเซ็ต PIN
+                              </button>
                               <button
                                 type="button"
                                 disabled={isSelectedYearArchived}
@@ -1926,6 +1966,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 <Trash2 className="w-4 h-4" aria-hidden="true" />
                                 ลบ
                               </button>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -3388,6 +3429,139 @@ export const AdminView: React.FC<AdminViewProps> = ({
           <p className="text-sm text-slate-600">
             การลบนี้ไม่สามารถกู้คืนได้ แนะนำให้สร้าง Backup (.xlsx) ก่อนลบ
           </p>
+        </div>
+      </Modal>
+
+      {/* Reset Teacher Password Modal (admin sets a new temporary password) */}
+      <Modal
+        open={resetTeacherTarget !== null}
+        onClose={() => { if (!isResettingCredential) setResetTeacherTarget(null); }}
+        title={`ตั้งรหัสผ่านใหม่ให้ครู ${resetTeacherTarget?.fullName ?? ''}`}
+        size="sm"
+        closeLabel="ปิดหน้าต่าง"
+        footer={
+          <>
+            <Button variant="outline" disabled={isResettingCredential} onClick={() => setResetTeacherTarget(null)}>
+              ยกเลิก
+            </Button>
+            <Button
+              variant="primary"
+              disabled={isResettingCredential || newTeacherPassword.length < 12}
+              onClick={async () => {
+                if (!resetTeacherTarget) return;
+                setIsResettingCredential(true);
+                try {
+                  await onResetTeacherPassword(resetTeacherTarget.id, newTeacherPassword);
+                  setTeacherFeedback({
+                    type: 'ok',
+                    text: `ตั้งรหัสผ่านใหม่ให้ครู "${resetTeacherTarget.fullName}" เรียบร้อยแล้ว กรุณาแจ้งรหัสผ่านนี้ให้ครูทางช่องทางที่ปลอดภัย`,
+                  });
+                  setResetTeacherTarget(null);
+                  setNewTeacherPassword('');
+                } catch (err) {
+                  setTeacherFeedback({ type: 'err', text: err instanceof Error ? err.message : 'ตั้งรหัสผ่านใหม่ไม่สำเร็จ' });
+                } finally {
+                  setIsResettingCredential(false);
+                }
+              }}
+            >
+              {isResettingCredential ? 'กำลังตั้งค่า...' : 'ยืนยันตั้งรหัสผ่าน'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-slate-600">
+            ระบบไม่เก็บรหัสผ่านแบบเปิดเผย จึง**ไม่สามารถดูรหัสเดิมของครูได้** — การตั้งค่าครั้งนี้จะแทนที่รหัสเดิมทันที
+            ครูต้องใช้รหัสใหม่นี้ในการเข้าสู่ระบบครั้งต่อไป
+          </p>
+          <label className="block text-xs font-semibold text-slate-700" htmlFor="reset-teacher-password">รหัสผ่านชั่วคราวใหม่ (อย่างน้อย 12 ตัว)</label>
+          <div className="flex gap-2">
+            <input
+              id="reset-teacher-password"
+              type="text"
+              autoComplete="off"
+              value={newTeacherPassword}
+              onChange={(e) => setNewTeacherPassword(e.target.value)}
+              placeholder="พิมพ์หรือกดสุ่มรหัส"
+              className="flex-1 min-w-0 px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm font-mono"
+            />
+            <Button
+              variant="outline"
+              onClick={() => {
+                const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%';
+                let generated = '';
+                const buf = new Uint32Array(16);
+                crypto.getRandomValues(buf);
+                for (const n of buf) generated += chars[n % chars.length];
+                setNewTeacherPassword(generated);
+              }}
+            >
+              สุ่มรหัส
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Reset Student PIN Modal */}
+      <Modal
+        open={resetStudentTarget !== null}
+        onClose={() => { if (!isResettingCredential) setResetStudentTarget(null); }}
+        title={`ตั้ง PIN ใหม่ให้นักเรียน ${resetStudentTarget?.name ?? ''}`}
+        size="sm"
+        closeLabel="ปิดหน้าต่าง"
+        footer={
+          <>
+            <Button variant="outline" disabled={isResettingCredential} onClick={() => setResetStudentTarget(null)}>
+              ยกเลิก
+            </Button>
+            <Button
+              variant="primary"
+              disabled={isResettingCredential || !/^\d{4,6}$/.test(newStudentPin)}
+              onClick={async () => {
+                if (!resetStudentTarget) return;
+                setIsResettingCredential(true);
+                try {
+                  await onResetStudentPin(resetStudentTarget.studentId, newStudentPin);
+                  setStudentFeedback({
+                    type: 'ok',
+                    text: `ตั้ง PIN ใหม่ให้นักเรียน "${resetStudentTarget.name}" (${resetStudentTarget.code}) เรียบร้อยแล้ว แจ้ง PIN นี้ให้นักเรียนทราบ`,
+                  });
+                  setResetStudentTarget(null);
+                  setNewStudentPin('');
+                } catch (err) {
+                  setStudentFeedback({ type: 'err', text: err instanceof Error ? err.message : 'ตั้ง PIN ใหม่ไม่สำเร็จ' });
+                } finally {
+                  setIsResettingCredential(false);
+                }
+              }}
+            >
+              {isResettingCredential ? 'กำลังตั้งค่า...' : 'ยืนยันตั้ง PIN'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-slate-600">
+            ระบบเก็บ PIN แบบเข้ารหัส จึง**ไม่สามารถดู PIN เดิมของนักเรียนได้** — การตั้งค่าครั้งนี้จะแทนที่ PIN เดิมทันที
+          </p>
+          <label className="block text-xs font-semibold text-slate-700" htmlFor="reset-student-pin">PIN ใหม่ (ตัวเลข 4–6 หลัก)</label>
+          <div className="flex gap-2">
+            <input
+              id="reset-student-pin"
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={6}
+              value={newStudentPin}
+              onChange={(e) => setNewStudentPin(e.target.value.replace(/\D/g, ''))}
+              placeholder="เช่น 1234"
+              className="flex-1 min-w-0 px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm font-mono"
+            />
+            <Button variant="outline" onClick={() => setNewStudentPin('1234')}>
+              ใช้ 1234
+            </Button>
+          </div>
         </div>
       </Modal>
 

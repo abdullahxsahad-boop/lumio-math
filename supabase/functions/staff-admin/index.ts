@@ -8,6 +8,14 @@ const admin = supabaseUrl && serviceRoleKey
   ? createClient(supabaseUrl, serviceRoleKey, { auth: { autoRefreshToken: false, persistSession: false } })
   : null;
 
+async function hashPin(pin: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 210000 }, key, 256);
+  const hex = (bytes: Uint8Array) => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `pbkdf2$210000$${hex(salt)}$${hex(new Uint8Array(bits))}`;
+}
+
 function response(body: unknown, status: number, allowedOrigin: string | null) {
   return jsonResponse(body, status, allowedOrigin, "POST, OPTIONS");
 }
@@ -29,6 +37,37 @@ Deno.serve(async (request) => {
     const body = await request.json();
     const action = typeof body?.action === "string" ? body.action : "";
     actionForError = action;
+
+    if (action === "resetTeacherPassword" || action === "resetStudentPin") {
+      const isTeacher = action === "resetTeacherPassword";
+      const targetId = typeof (isTeacher ? body?.teacherId : body?.studentId) === "string"
+        ? (isTeacher ? body.teacherId : body.studentId).trim()
+        : "";
+      const credential = isTeacher ? body?.newPassword : body?.newPin;
+      const credentialValid = isTeacher
+        ? typeof credential === "string" && credential.length >= 12 && credential.length <= 128
+        : typeof credential === "string" && /^\d{4,6}$/.test(credential);
+      if (!targetId || !credentialValid) return response({ error: "INVALID_CREDENTIAL_RESET" }, 400, origin);
+      const target = isTeacher
+        ? await admin.from("teachers").select("profile_id").eq("id", targetId).eq("school_id", authorized.schoolId).maybeSingle()
+        : await admin.from("students").select("profile_id").eq("id", targetId).eq("school_id", authorized.schoolId).maybeSingle();
+      if (target.error) throw target.error;
+      if (!target.data) return response({ error: "ACCOUNT_NOT_FOUND" }, 404, origin);
+      const profile = await admin.from("profiles").select("id,auth_user_id,role,school_id").eq("id", target.data.profile_id).maybeSingle();
+      if (profile.error) throw profile.error;
+      if (!profile.data || profile.data.school_id !== authorized.schoolId || profile.data.role !== (isTeacher ? "teacher" : "student")) {
+        return response({ error: "ACCOUNT_NOT_FOUND" }, 404, origin);
+      }
+      if (isTeacher) {
+        if (!profile.data.auth_user_id) return response({ error: "NO_AUTH_USER" }, 400, origin);
+        const updated = await admin.auth.admin.updateUserById(profile.data.auth_user_id, { password: credential });
+        if (updated.error) throw updated.error;
+      } else {
+        const updated = await admin.from("students").update({ pin_hash: await hashPin(credential) }).eq("id", targetId);
+        if (updated.error) throw updated.error;
+      }
+      return response({ ok: true }, 200, origin);
+    }
 
     if (action === "deleteTeacher" || action === "deleteStudent") {
       const isTeacher = action === "deleteTeacher";
@@ -107,6 +146,6 @@ Deno.serve(async (request) => {
     if (createdProfileId) await admin.from("profiles").delete().eq("id", createdProfileId);
     if (createdAuthId) await admin.auth.admin.deleteUser(createdAuthId);
     console.error("staff-admin failed", error instanceof Error ? error.message : "unknown error");
-    return response({ error: actionForError === "deleteTeacher" || actionForError === "deleteStudent" ? "ACCOUNT_DELETE_FAILED" : "TEACHER_ACCOUNT_CREATE_FAILED" }, 500, origin);
+    return response({ error: actionForError.startsWith("delete") ? "ACCOUNT_DELETE_FAILED" : actionForError.startsWith("reset") ? "CREDENTIAL_RESET_FAILED" : "TEACHER_ACCOUNT_CREATE_FAILED" }, 500, origin);
   }
 });
