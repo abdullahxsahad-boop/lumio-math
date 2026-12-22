@@ -222,7 +222,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
   const handleSelectClassroom = (room: (typeof activeClassrooms)[number]) => {
     setSelectedGradeId(room.gradeId);
     setSelectedClassroomId(room.id);
-    setClassroomQuery(`${room.roomName} (${room.joinCode})`);
+    setClassroomQuery(room.joinCode ? `${room.roomName} (${room.joinCode})` : room.roomName);
     setIsClassroomOpen(false);
     handleClearStudent();
     setError('');
@@ -537,7 +537,9 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                             className="w-full min-h-[44px] text-left px-3.5 py-2 text-sm hover:bg-blue-50 flex items-center justify-between"
                           >
                             <span className="font-semibold text-slate-900">{c.roomName}</span>
-                            <span className="font-mono text-xs text-blue-700">{c.joinCode}</span>
+                            {c.joinCode && (
+                              <span className="font-mono text-xs text-blue-700">{c.joinCode}</span>
+                            )}
                           </button>
                         ))}
                       </>
@@ -565,10 +567,10 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                             onClick={() => handleSelectClassroom(c)}
                             className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:border-blue-600 hover:bg-blue-50 text-xs font-bold text-slate-800 transition"
                           >
-                            {c.roomName}{' '}
-                            <span className="font-mono font-normal text-slate-500">
-                              ({c.joinCode})
-                            </span>
+                            {c.roomName}
+                            {c.joinCode && (
+                              <span className="font-mono font-normal text-slate-500"> ({c.joinCode})</span>
+                            )}
                           </button>
                         ))}
                       </div>
