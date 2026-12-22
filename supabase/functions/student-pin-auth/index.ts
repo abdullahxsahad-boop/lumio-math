@@ -1,4 +1,4 @@
-import { createClient } from "npm:@supabase/supabase-js@2";
+﻿import { createClient } from "npm:@supabase/supabase-js@2";
 import { classroomJoinCodeMatches } from "../_shared/classroomJoinCode.ts";
 import { handleCorsPreflight, jsonResponse, resolveAllowedOrigin } from "../_shared/http.ts";
 
@@ -55,8 +55,8 @@ function legacyHash(pin: string): string {
 
 async function issueStudentSession(profileId: string, authUserId: string | null, student: { pin_hash: string }, pin: string) {
   let userId = authUserId;
-  const email = `student.${profileId}@auth.lumio.invalid`;
-  const password = `${crypto.randomUUID()}-${crypto.randomUUID()}!aA9`;
+  const email = `student.${profileId}@auth.lumio.local`;
+  const password = `${crypto.randomUUID()}!aA9`;
   if (userId) {
     const updated = await admin.auth.admin.updateUserById(userId, { password });
     if (updated.error) throw updated.error;
@@ -133,8 +133,8 @@ Deno.serve(async (request) => {
       }
       const schoolCode = (room as any).schools?.code;
       const profileId = crypto.randomUUID();
-      const email = `student.${profileId}@auth.lumio.invalid`;
-      const password = `${crypto.randomUUID()}-${crypto.randomUUID()}!aA9`;
+      const email = `student.${profileId}@auth.lumio.local`;
+      const password = `${crypto.randomUUID()}!aA9`;
       const createdAuth = await admin.auth.admin.createUser({ email, password, email_confirm: true });
       if (createdAuth.error || !createdAuth.data.user) throw createdAuth.error ?? new Error("AUTH_USER_CREATE_FAILED");
       const profile = await admin.from("profiles").insert({ id: profileId, auth_user_id: createdAuth.data.user.id, school_id: room.school_id, role: "student", full_name: `${firstName.trim()} ${lastName.trim()}`.trim() });

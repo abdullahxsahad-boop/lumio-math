@@ -55,7 +55,8 @@ begin
     if new.school_id is distinct from old.school_id then
       raise exception 'SCHOOL_TRANSFER_FORBIDDEN';
     end if;
-    if new.auth_user_id is distinct from old.auth_user_id then
+    -- Allow SET NULL (FK cascade when the auth user is deleted); forbid rebinding to another uid.
+    if new.auth_user_id is distinct from old.auth_user_id and new.auth_user_id is not null then
       raise exception 'AUTH_USER_LINK_FORBIDDEN';
     end if;
     if old.role = 'admin' and current_profile_id() is distinct from old.id then
