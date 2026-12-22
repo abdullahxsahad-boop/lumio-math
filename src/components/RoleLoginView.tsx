@@ -666,14 +666,10 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
       <div className="lumio-enter w-full max-w-5xl bg-white rounded-[28px] border border-slate-200/80 shadow-[0_24px_70px_rgba(15,23,42,0.12)] overflow-hidden grid md:grid-cols-12">
         {/* Left Brand Column */}
         <div className="md:col-span-5 relative overflow-hidden text-white p-5 sm:p-9 flex flex-col justify-between bg-[linear-gradient(150deg,#0b1120_0%,#172554_55%,#1d4ed8_135%)]">
-          <div aria-hidden="true" className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-blue-500/25 blur-3xl" />
-          <div aria-hidden="true" className="pointer-events-none absolute -bottom-32 -left-20 w-80 h-80 rounded-full bg-indigo-500/20 blur-3xl" />
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-[0.13] [background-image:radial-gradient(rgba(255,255,255,0.9)_1px,transparent_1px)] [background-size:22px_22px]" />
-
           <div className="relative space-y-6">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white flex items-center justify-center font-bold text-lg shadow-lg shadow-blue-950/40">
+                <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-lg">
                   ∑+
                 </div>
                 <span className="text-xl font-extrabold tracking-tight">LUMIO</span>
@@ -684,14 +680,11 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
             </div>
 
             <div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/15 px-3 py-1 text-[11px] font-bold text-blue-100">
-                <GraduationCap className="w-3.5 h-3.5" aria-hidden="true" />
+              <p className="text-xs font-semibold text-blue-300">
                 {db.school.name} • ปีการศึกษา {currentSchoolYear?.yearLabel ?? '-'}
-              </span>
-              <h1 className="text-[28px] sm:text-3xl font-extrabold leading-tight mt-4">
-                พื้นที่เรียนรู้
-                <span className="bg-gradient-to-r from-sky-300 via-cyan-200 to-amber-200 bg-clip-text text-transparent"> คณิตศาสตร์</span>
-                {' '}สำหรับโรงเรียน
+              </p>
+              <h1 className="text-2xl sm:text-3xl font-bold leading-snug mt-1.5">
+                พื้นที่เรียนรู้คณิตศาสตร์สำหรับโรงเรียน
               </h1>
               <p className="text-sm text-slate-300 mt-3 leading-relaxed">
                 ออกแบบมาเพื่อใช้งานจริงในห้องเรียน แยกสิทธิ์บทเรียนตามระดับชั้นและห้องเรียนอย่างชัดเจน
