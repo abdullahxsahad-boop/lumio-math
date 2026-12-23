@@ -272,9 +272,9 @@ export function useAppStore() {
     return newStudent;
   };
 
-  const authenticateStudent = async (studentCode: string, pin: string) => {
+  const authenticateStudent = async (classroomId: string, studentCode: string, pin: string) => {
     const epoch = authEpochRef.current;
-    const profileId = await repository.authenticateStudent(db.school.code, studentCode, pin);
+    const profileId = await repository.authenticateStudent(db.school.code, classroomId, studentCode, pin);
     const loaded = await repository.loadDatabaseAsync();
     if (authEpochRef.current !== epoch) return;
     setDb({ ...loaded, users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id) });

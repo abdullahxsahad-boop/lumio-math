@@ -30,7 +30,7 @@ interface RoleLoginViewProps {
   isSupabaseMode: boolean;
   currentAcademicYearId: string;
   onLoginProfile: (profileId: string) => void;
-  onAuthenticateStudent: (studentCode: string, pin: string) => Promise<void>;
+  onAuthenticateStudent: (classroomId: string, studentCode: string, pin: string) => Promise<void>;
   onAuthenticateStaff: (email: string, password: string, role: 'teacher' | 'admin') => Promise<void>;
   onRegisterStudentRemote: (params: { classroomId: string; joinCode: string; firstName: string; lastName: string; nickname?: string; studentCode: string; pin: string }) => Promise<void>;
   onRegisterStudent: (params: {
@@ -347,7 +347,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
         if (!studentQuery.trim()) { setError('กรุณากรอกรหัสนักเรียน'); return; }
         if (!pinInput.trim()) { setError('กรุณากรอกรหัส PIN'); return; }
         setIsAuthenticating(true);
-        try { await onAuthenticateStudent(studentQuery.trim(), pinInput); }
+        try { await onAuthenticateStudent(matchedClassroom.id, studentQuery.trim(), pinInput); }
         catch (err) { setError(err instanceof Error ? err.message : 'เข้าสู่ระบบไม่สำเร็จ'); }
         finally { setIsAuthenticating(false); }
         return;
@@ -365,7 +365,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
       if (isSupabaseMode) {
         if (!pinInput.trim()) { setError('กรุณากรอกรหัส PIN'); return; }
         setIsAuthenticating(true);
-        try { await onAuthenticateStudent(target.studentCode, pinInput); }
+        try { await onAuthenticateStudent(matchedClassroom.id, target.studentCode, pinInput); }
         catch (err) { setError(err instanceof Error ? err.message : 'เข้าสู่ระบบไม่สำเร็จ'); }
         finally { setIsAuthenticating(false); }
         return;
