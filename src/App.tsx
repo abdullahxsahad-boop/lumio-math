@@ -37,6 +37,8 @@ export function App() {
     repositoryMode,
     isRepositoryReady,
     repositoryError,
+    saveError,
+    clearSaveError,
     db,
     currentUser,
     isAuthorizedAdmin,
@@ -111,25 +113,45 @@ export function App() {
     );
   }
 
+  const saveErrorBanner = saveError ? (
+    <div
+      role="alert"
+      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:max-w-md z-50 flex items-start justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 shadow-lg"
+    >
+      <span>{saveError}</span>
+      <button
+        type="button"
+        onClick={clearSaveError}
+        className="shrink-0 font-semibold text-rose-700 hover:text-rose-900"
+      >
+        ปิด
+      </button>
+    </div>
+  ) : null;
+
   if (currentUser.role === 'student' && currentStudent) {
     return (
-      <StudentView
-        db={db}
-        student={currentStudent}
-        profile={currentUser}
-        modeLabel={repositoryModeLabel}
-        visibleLessons={getVisibleLessonsForStudent(currentStudent)}
-        onStartOrResumeQuiz={startOrResumeQuizAttempt}
-        onUpdateQuizDraft={updateQuizDraft}
-        onSubmitQuiz={submitQuizAttempt}
-        onLogout={logout}
-      />
+      <>
+        {saveErrorBanner}
+        <StudentView
+          db={db}
+          student={currentStudent}
+          profile={currentUser}
+          modeLabel={repositoryModeLabel}
+          visibleLessons={getVisibleLessonsForStudent(currentStudent)}
+          onStartOrResumeQuiz={startOrResumeQuizAttempt}
+          onUpdateQuizDraft={updateQuizDraft}
+          onSubmitQuiz={submitQuizAttempt}
+          onLogout={logout}
+        />
+      </>
     );
   }
 
   if (currentUser.role === 'teacher' && currentTeacher) {
     return (
       <Suspense fallback={<ViewLoadingFallback />}>
+        {saveErrorBanner}
         <TeacherView
           db={db}
           teacher={currentTeacher}
@@ -151,6 +173,7 @@ export function App() {
   if (isAuthorizedAdmin && currentUser.role === 'admin') {
     return (
       <Suspense fallback={<ViewLoadingFallback />}>
+        {saveErrorBanner}
         <AdminView
           db={db}
           admin={currentUser}

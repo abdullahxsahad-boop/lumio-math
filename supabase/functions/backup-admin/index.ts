@@ -76,7 +76,7 @@ async function createAndStoreSchoolBackup(params: {
   }
 
   const totalRows = Object.values(tableCounts).reduce((a, b) => a + b, 0);
-  await sbFetch("/rest/v1/backup_runs", {
+  const runInsertRes = await sbFetch("/rest/v1/backup_runs", {
     method: "POST",
     body: JSON.stringify({
       backup_id: backupId,
@@ -94,6 +94,9 @@ async function createAndStoreSchoolBackup(params: {
       created_by: params.actorProfileId,
     }),
   });
+  if (!runInsertRes.ok) {
+    throw new Error("BACKUP_RUN_RECORD_FAILED");
+  }
 
   return { backupId, fileSizeBytes: bytes.byteLength, tableCounts, totalRows };
 }
@@ -116,14 +119,16 @@ Deno.serve(async (request: Request) => {
     return jsonResponse({ error: "SUPABASE_SERVER_CONFIGURATION_MISSING" }, 503, request);
   }
 
+  const encodedSchoolId = encodeURIComponent(admin.schoolId);
+
   if (request.method === "GET") {
     try {
       const [backupsRes, restoresRes] = await Promise.all([
         sbFetch(
-          `/rest/v1/backup_runs?select=${BACKUP_FIELDS}&school_id=eq.${admin.schoolId}&order=started_at.desc&limit=50`
+          `/rest/v1/backup_runs?select=${BACKUP_FIELDS}&school_id=eq.${encodedSchoolId}&order=started_at.desc&limit=50`
         ),
         sbFetch(
-          `/rest/v1/restore_runs?select=${RESTORE_FIELDS}&school_id=eq.${admin.schoolId}&order=started_at.desc&limit=50`
+          `/rest/v1/restore_runs?select=${RESTORE_FIELDS}&school_id=eq.${encodedSchoolId}&order=started_at.desc&limit=50`
         ),
       ]);
       if (!backupsRes.ok || !restoresRes.ok) {
@@ -170,7 +175,7 @@ Deno.serve(async (request: Request) => {
         serviceRoleKey: cfg.serviceRoleKey,
       });
 
-      await sbFetch("/rest/v1/backup_audit_logs", {
+      const auditRes = await sbFetch("/rest/v1/backup_audit_logs", {
         method: "POST",
         body: JSON.stringify({
           school_id: admin.schoolId,
@@ -184,6 +189,9 @@ Deno.serve(async (request: Request) => {
           completed_at: new Date().toISOString(),
         }),
       });
+      if (!auditRes.ok) {
+        return jsonResponse({ error: "AUDIT_LOG_FAILED", backupId: result.backupId }, 500, request);
+      }
 
       return jsonResponse({ ok: true, ...result }, 200, request);
     } catch (err) {
@@ -199,7 +207,7 @@ Deno.serve(async (request: Request) => {
       return jsonResponse({ error: "VALID_BACKUP_ID_REQUIRED" }, 400, request);
     }
     const runRes = await sbFetch(
-      `/rest/v1/backup_runs?select=backup_id,school_id,storage_bucket,storage_path&backup_id=eq.${body.backupId}&school_id=eq.${admin.schoolId}&limit=1`
+      `/rest/v1/backup_runs?select=backup_id,school_id,storage_bucket,storage_path&backup_id=eq.${encodeURIComponent(body.backupId)}&school_id=eq.${encodedSchoolId}&limit=1`
     );
     const runs = await runRes.json();
     const run = Array.isArray(runs) ? runs[0] : null;
@@ -226,7 +234,7 @@ Deno.serve(async (request: Request) => {
       return jsonResponse({ error: "VALID_BACKUP_ID_REQUIRED" }, 400, request);
     }
     const runRes = await sbFetch(
-      `/rest/v1/backup_runs?select=${BACKUP_FIELDS}&backup_id=eq.${body.backupId}&school_id=eq.${admin.schoolId}&limit=1`
+      `/rest/v1/backup_runs?select=${BACKUP_FIELDS}&backup_id=eq.${encodeURIComponent(body.backupId)}&school_id=eq.${encodedSchoolId}&limit=1`
     );
     const runs = await runRes.json();
     const run = Array.isArray(runs) ? runs[0] : null;
@@ -235,7 +243,7 @@ Deno.serve(async (request: Request) => {
     }
 
     const restoreId = crypto.randomUUID();
-    await sbFetch("/rest/v1/restore_runs", {
+    const restoreRes = await sbFetch("/rest/v1/restore_runs", {
       method: "POST",
       body: JSON.stringify({
         restore_id: restoreId,
@@ -247,8 +255,11 @@ Deno.serve(async (request: Request) => {
         admin_profile_id: admin.profileId,
       }),
     });
+    if (!restoreRes.ok) {
+      return jsonResponse({ error: "RESTORE_RUN_RECORD_FAILED" }, 500, request);
+    }
 
-    await sbFetch("/rest/v1/backup_audit_logs", {
+    const auditRes = await sbFetch("/rest/v1/backup_audit_logs", {
       method: "POST",
       body: JSON.stringify({
         school_id: admin.schoolId,
@@ -263,6 +274,9 @@ Deno.serve(async (request: Request) => {
         completed_at: new Date().toISOString(),
       }),
     });
+    if (!auditRes.ok) {
+      return jsonResponse({ error: "AUDIT_LOG_FAILED", restoreId }, 500, request);
+    }
 
     return jsonResponse({
       ok: true,

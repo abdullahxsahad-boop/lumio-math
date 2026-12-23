@@ -4,10 +4,50 @@ import { supabase } from './supabaseClient';
 
 type Row = Record<string, any>;
 
+const SUPABASE_PAGE_SIZE = 1000;
+
+export async function fetchAllPages<T>(
+  fetchPage: (from: number, to: number) => Promise<{ data: T[] | null; error: { message: string } | null }>,
+  pageSize = SUPABASE_PAGE_SIZE
+): Promise<T[]> {
+  const all: T[] = [];
+  for (let from = 0; ; from += pageSize) {
+    const to = from + pageSize - 1;
+    const { data, error } = await fetchPage(from, to);
+    if (error) throw new Error(error.message);
+    const page = data ?? [];
+    all.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return all;
+}
+
+export function createSerialQueue() {
+  let tail: Promise<void> = Promise.resolve();
+  return {
+    enqueue<T>(task: () => Promise<T>): Promise<T> {
+      const run = tail.then(task);
+      tail = run.then(
+        () => undefined,
+        () => undefined
+      );
+      return run;
+    },
+    get idle(): Promise<void> {
+      return tail;
+    },
+  };
+}
+
 async function rows(client: SupabaseClient, table: string, columns = '*'): Promise<Row[]> {
-  const { data, error } = await (client as any).from(table).select(columns);
-  if (error) throw new Error(`โหลดข้อมูล ${table} ไม่สำเร็จ: ${error.message}`);
-  return (data ?? []) as Row[];
+  try {
+    return await fetchAllPages<Row>((from, to) =>
+      (client as any).from(table).select(columns).range(from, to)
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`โหลดข้อมูล ${table} ไม่สำเร็จ: ${message}`);
+  }
 }
 
 async function writeRows(client: SupabaseClient, table: string, values: Row[], onConflict: string) {
@@ -37,7 +77,8 @@ export class SupabaseDataRepository {
   readonly modeLabel = 'Supabase';
   private client = requireClient();
   private lastPersistedDatabase: AppDatabase | null = null;
-  private quizDraftQueue: Promise<void> = Promise.resolve();
+  private quizDraftQueue = createSerialQueue();
+  private saveQueue = createSerialQueue();
 
   async loadDatabase(): Promise<AppDatabase> {
     const { data: authData } = await this.client.auth.getUser();
@@ -154,6 +195,12 @@ export class SupabaseDataRepository {
   }
 
   async saveDatabase(db: AppDatabase, actorRole: 'teacher' | 'admin'): Promise<void> {
+    return this.saveQueue.enqueue(async () => {
+      await this.saveDatabaseSerial(db, actorRole);
+    });
+  }
+
+  private async saveDatabaseSerial(db: AppDatabase, actorRole: 'teacher' | 'admin'): Promise<void> {
     const changed = (key: keyof AppDatabase) => !this.lastPersistedDatabase || JSON.stringify(db[key]) !== JSON.stringify(this.lastPersistedDatabase[key]);
     const previous = this.lastPersistedDatabase;
     const teacherRows = db.teachers.map((teacher) => ({ id: teacher.id, profile_id: teacher.profileId, school_id: teacher.schoolId, full_name: teacher.fullName }));
@@ -214,7 +261,7 @@ export class SupabaseDataRepository {
   }
 
   async saveQuizDraft(attempt: AppDatabase['quizAttempts'][number]): Promise<void> {
-    const write = this.quizDraftQueue.then(async () => {
+    return this.quizDraftQueue.enqueue(async () => {
       const { error } = await (this.client as any).rpc('save_student_quiz_draft', {
         p_attempt_id: attempt.id,
         p_lesson_id: attempt.lessonId,
@@ -223,8 +270,6 @@ export class SupabaseDataRepository {
       });
       if (error) throw new Error(`บันทึกคำตอบชั่วคราวไม่สำเร็จ: ${error.message}`);
     });
-    this.quizDraftQueue = write.catch(() => undefined);
-    return write;
   }
 
   async startQuizAttempt(lessonId: string): Promise<AppDatabase['quizAttempts'][number]> {
@@ -273,7 +318,7 @@ export class SupabaseDataRepository {
   }
 
   async submitQuizAttempt(attemptId: string, draftAnswers: Record<string, string>): Promise<AppDatabase['quizAttempts'][number] | null> {
-    await this.quizDraftQueue;
+    await this.quizDraftQueue.idle;
     const { error } = await (this.client as any).rpc('submit_student_quiz_attempt_guarded', {
       p_attempt_id: attemptId,
       p_draft_answers: draftAnswers,
@@ -362,6 +407,7 @@ export class SupabaseDataRepository {
   }
 
   async signOut(): Promise<void> {
+    this.lastPersistedDatabase = null;
     const { error } = await this.client.auth.signOut();
     if (error) throw error;
   }

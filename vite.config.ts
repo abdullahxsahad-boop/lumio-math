@@ -3,7 +3,11 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-const base = process.env.GITHUB_ACTIONS ? '/lumio-math/' : '/';
+const isGitHubActions = Boolean(
+  (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+    ?.GITHUB_ACTIONS
+);
+const base = isGitHubActions ? '/lumio-math/' : '/';
 
 export default defineConfig({
   base,

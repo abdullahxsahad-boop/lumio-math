@@ -19,14 +19,36 @@ const DATA_FILE = process.env.LUMIO_EXCEL_PATH
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const CHUNK = 30000; // Excel cells hold at most 32767 chars
 
-function sendJson(res, status, payload) {
+const DEFAULT_ALLOWED_ORIGINS = [
+  'http://127.0.0.1:5173',
+  'http://localhost:5173',
+  'http://127.0.0.1:4173',
+  'http://localhost:4173',
+];
+const ALLOWED_ORIGINS = new Set(
+  process.env.LUMIO_EXCEL_ALLOWED_ORIGINS
+    ? process.env.LUMIO_EXCEL_ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
+    : DEFAULT_ALLOWED_ORIGINS
+);
+
+function resolveAllowedOrigin(req) {
+  const origin = req?.headers?.origin;
+  if (!origin) return null;
+  return ALLOWED_ORIGINS.has(origin) ? origin : false;
+}
+
+function sendJson(res, status, payload, allowedOrigin = null) {
   const body = JSON.stringify(payload);
-  res.writeHead(status, {
+  const headers = {
     'content-type': 'application/json; charset=utf-8',
-    'access-control-allow-origin': '*',
     'access-control-allow-methods': 'GET,PUT,OPTIONS',
     'access-control-allow-headers': 'content-type',
-  });
+    vary: 'Origin',
+  };
+  if (allowedOrigin) {
+    headers['access-control-allow-origin'] = allowedOrigin;
+  }
+  res.writeHead(status, headers);
   res.end(body);
 }
 
@@ -114,8 +136,12 @@ function validateDb(db) {
 }
 
 const server = http.createServer(async (req, res) => {
+  const allowedOrigin = resolveAllowedOrigin(req);
   try {
-    if (req.method === 'OPTIONS') return sendJson(res, 204, {});
+    if (allowedOrigin === false) {
+      return sendJson(res, 403, { error: 'FORBIDDEN_ORIGIN' });
+    }
+    if (req.method === 'OPTIONS') return sendJson(res, 204, {}, allowedOrigin);
     const url = new URL(req.url || '/', 'http://localhost');
 
     if (url.pathname === '/api/health') {
@@ -125,11 +151,11 @@ const server = http.createServer(async (req, res) => {
         file: DATA_FILE,
         exists,
         updatedAt: exists ? fs.statSync(DATA_FILE).mtime.toISOString() : null,
-      });
+      }, allowedOrigin);
     }
 
     if (url.pathname === '/api/data' && req.method === 'GET') {
-      return sendJson(res, 200, await readDatabase());
+      return sendJson(res, 200, await readDatabase(), allowedOrigin);
     }
 
     if (url.pathname === '/api/data' && req.method === 'PUT') {
@@ -137,19 +163,24 @@ const server = http.createServer(async (req, res) => {
       const chunks = [];
       for await (const chunk of req) {
         size += chunk.length;
-        if (size > MAX_BODY_BYTES) return sendJson(res, 413, { error: 'PAYLOAD_TOO_LARGE' });
+        if (size > MAX_BODY_BYTES) return sendJson(res, 413, { error: 'PAYLOAD_TOO_LARGE' }, allowedOrigin);
         chunks.push(chunk);
       }
       const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      if (!validateDb(payload?.db)) return sendJson(res, 400, { error: 'INVALID_DATABASE_SHAPE' });
+      if (!validateDb(payload?.db)) return sendJson(res, 400, { error: 'INVALID_DATABASE_SHAPE' }, allowedOrigin);
       const stat = await writeWorkbook(payload.db);
-      return sendJson(res, 200, { ok: true, updatedAt: stat.mtime.toISOString(), bytes: stat.size });
+      return sendJson(res, 200, { ok: true, updatedAt: stat.mtime.toISOString(), bytes: stat.size }, allowedOrigin);
     }
 
-    return sendJson(res, 404, { error: 'NOT_FOUND' });
+    return sendJson(res, 404, { error: 'NOT_FOUND' }, allowedOrigin);
   } catch (error) {
     console.error('[excel-server]', error);
-    return sendJson(res, 500, { error: String(error?.message || error) });
+    return sendJson(
+      res,
+      500,
+      { error: String(error?.message || error) },
+      allowedOrigin === false ? null : allowedOrigin
+    );
   }
 });
 

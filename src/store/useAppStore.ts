@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   canManageLessonExercises,
   canStudentAccessLesson,
@@ -72,6 +72,8 @@ export function useAppStore() {
   const repository = useMemo(() => createDataRepository(), []);
   const [isRepositoryReady, setIsRepositoryReady] = useState(repository.mode === 'local_demo');
   const [repositoryError, setRepositoryError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const authEpochRef = useRef(0);
   const [db, setDb] = useState<AppDatabase>(() => {
     const loaded = repository.loadDatabase();
     return {
@@ -79,6 +81,8 @@ export function useAppStore() {
       users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id),
     };
   });
+  const dbRef = useRef<AppDatabase>(db);
+  dbRef.current = db;
   const [currentProfileId, setCurrentProfileId] = useState<string | null>(() =>
     repository.mode !== 'supabase' ? repository.loadSessionUserId() : null
   );
@@ -121,7 +125,13 @@ export function useAppStore() {
     else if (isRepositoryReady && currentProfileId) {
       const role = db.users.find((user) => user.id === currentProfileId)?.role;
       if (role === 'admin' || role === 'teacher') {
-        void repository.saveDatabaseAsync(db, role).catch((error) => console.error('Supabase save failed', error));
+        void repository
+          .saveDatabaseAsync(db, role)
+          .then(() => setSaveError(null))
+          .catch((error) => {
+            console.error('Supabase save failed', error);
+            setSaveError(error instanceof Error ? error.message : 'บันทึกข้อมูลไม่สำเร็จ กรุณาลองใหม่');
+          });
       }
     }
   }, [db, repository, isRepositoryReady, currentProfileId]);
@@ -263,27 +273,35 @@ export function useAppStore() {
   };
 
   const authenticateStudent = async (studentCode: string, pin: string) => {
+    const epoch = authEpochRef.current;
     const profileId = await repository.authenticateStudent(db.school.code, studentCode, pin);
     const loaded = await repository.loadDatabaseAsync();
+    if (authEpochRef.current !== epoch) return;
     setDb({ ...loaded, users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id) });
     setCurrentProfileId(profileId);
   };
 
   const authenticateStaff = async (email: string, password: string, role: 'teacher' | 'admin') => {
+    const epoch = authEpochRef.current;
     const profileId = await repository.authenticateStaff(email, password, role);
     const loaded = await repository.loadDatabaseAsync();
+    if (authEpochRef.current !== epoch) return;
     setDb({ ...loaded, users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id) });
     setCurrentProfileId(profileId);
   };
 
   const registerStudentRemote = async (input: { classroomId: string; joinCode: string; firstName: string; lastName: string; nickname?: string; studentCode: string; pin: string }) => {
+    const epoch = authEpochRef.current;
     const profileId = await repository.registerStudentRemote(input);
     const loaded = await repository.loadDatabaseAsync();
+    if (authEpochRef.current !== epoch) return;
     setDb({ ...loaded, users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id) });
     setCurrentProfileId(profileId);
   };
 
   const logout = () => {
+    authEpochRef.current += 1;
+    setSaveError(null);
     if (repository.mode === 'supabase') void repository.signOutAsync().catch((error) => console.error('Supabase sign out failed', error));
     setCurrentProfileId(null);
   };
@@ -353,12 +371,19 @@ export function useAppStore() {
     attemptId: string,
     updates: { questionIndex?: number; answer?: { questionId: string; value: string } }
   ) => {
-    const current = db.quizAttempts.find((attempt) => attempt.id === attemptId);
+    const currentDb = dbRef.current;
+    const current = currentDb.quizAttempts.find((attempt) => attempt.id === attemptId);
     const next = current && current.status === 'in_progress' ? {
       ...current,
       currentQuestionIndex: updates.questionIndex ?? current.currentQuestionIndex,
       draftAnswers: updates.answer ? { ...current.draftAnswers, [updates.answer.questionId]: updates.answer.value } : current.draftAnswers,
     } : null;
+    if (next) {
+      dbRef.current = {
+        ...currentDb,
+        quizAttempts: currentDb.quizAttempts.map((att) => (att.id === attemptId ? next : att)),
+      };
+    }
     setDb((prev) => ({
       ...prev,
       quizAttempts: prev.quizAttempts.map((att) => {
@@ -373,7 +398,13 @@ export function useAppStore() {
       }),
     }));
     if (repository.mode === 'supabase' && next) {
-      void repository.saveQuizDraft(next).catch((error) => console.error('Unable to save quiz draft', error));
+      void repository
+        .saveQuizDraft(next)
+        .then(() => setSaveError(null))
+        .catch((error) => {
+          console.error('Unable to save quiz draft', error);
+          setSaveError(error instanceof Error ? error.message : 'บันทึกคำตอบชั่วคราวไม่สำเร็จ');
+        });
     }
   };
 
@@ -676,11 +707,16 @@ export function useAppStore() {
     }
     setDb((prev) => ({
       ...prev,
-      lessons: prev.lessons.map((l) =>
-        l.id === lessonId
-          ? { ...l, showExplanations: !l.showExplanations, updatedAt: new Date().toISOString() }
-          : l
-      ),
+      lessons: prev.lessons.map((l) => {
+        if (l.id !== lessonId) return l;
+        const nextShow = !l.showExplanations;
+        return {
+          ...l,
+          showExplanations: nextShow,
+          explanationPolicy: nextShow ? 'answer_and_explanation' : 'hidden',
+          updatedAt: new Date().toISOString(),
+        };
+      }),
     }));
   };
 
@@ -1380,11 +1416,15 @@ export function useAppStore() {
     setCurrentProfileId(null);
   };
 
+  const clearSaveError = () => setSaveError(null);
+
   return {
     repositoryMode: repository.mode,
     repositoryModeLabel: repository.modeLabel,
     isRepositoryReady,
     repositoryError,
+    saveError,
+    clearSaveError,
     db,
     currentUser,
     isAuthorizedAdmin,

@@ -24,23 +24,41 @@ export const EXPORT_TABLE_ORDER = [
 
 export type SbFetchFn = (path: string, init?: RequestInit) => Promise<Response>;
 
+const PAGE_SIZE = 1000;
+
 async function fetchJson(
   sbFetch: SbFetchFn,
   path: string,
   label: string
 ): Promise<Array<Record<string, unknown>>> {
-  const res = await sbFetch(path);
-  if (!res.ok) {
-    throw new Error(`QUERY_FAILED:${label}`);
+  const all: Array<Record<string, unknown>> = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const to = from + PAGE_SIZE - 1;
+    const res = await sbFetch(path, {
+      headers: {
+        Range: `${from}-${to}`,
+        "Range-Unit": "items",
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`QUERY_FAILED:${label}`);
+    }
+    const data = await res.json();
+    const page = Array.isArray(data) ? data : [];
+    all.push(...page);
+    if (page.length < PAGE_SIZE) break;
   }
-  const data = await res.json();
-  return Array.isArray(data) ? data : [];
+  return all;
+}
+
+function encodeFilterValue(value: string): string {
+  return encodeURIComponent(value);
 }
 
 function buildInFilter(ids: string[]): string | null {
   const clean = Array.from(new Set(ids.filter((id) => typeof id === "string" && id.length > 0)));
   if (clean.length === 0) return null;
-  return `in.(${clean.join(",")})`;
+  return `in.(${clean.map(encodeFilterValue).join(",")})`;
 }
 
 export async function exportSchoolBackupTables(params: {
@@ -50,8 +68,10 @@ export async function exportSchoolBackupTables(params: {
 }): Promise<Record<string, Array<Record<string, unknown>>>> {
   const { sbFetch, schoolId, academicYearId } = params;
 
-  const yearFilter = academicYearId ? `&academic_year_id=eq.${academicYearId}` : "";
-  const yearIdFilter = academicYearId ? `&id=eq.${academicYearId}` : "";
+  const encodedSchoolId = encodeFilterValue(schoolId);
+  const encodedYearId = academicYearId ? encodeFilterValue(academicYearId) : "";
+  const yearFilter = academicYearId ? `&academic_year_id=eq.${encodedYearId}` : "";
+  const yearIdFilter = academicYearId ? `&id=eq.${encodedYearId}` : "";
 
   const [
     schools,
@@ -68,59 +88,59 @@ export async function exportSchoolBackupTables(params: {
   ] = await Promise.all([
     fetchJson(
       sbFetch,
-      `/rest/v1/schools?select=id,name,code,current_academic_year_id,created_at&id=eq.${schoolId}`,
+      `/rest/v1/schools?select=id,name,code,current_academic_year_id,created_at&id=eq.${encodedSchoolId}`,
       "schools"
     ),
     fetchJson(
       sbFetch,
-      `/rest/v1/academic_years?select=id,school_id,year_label,is_active,status,created_at&school_id=eq.${schoolId}${yearIdFilter}`,
+      `/rest/v1/academic_years?select=id,school_id,year_label,is_active,status,created_at&school_id=eq.${encodedSchoolId}${yearIdFilter}`,
       "academic_years"
     ),
     // Deliberately exclude auth_user_id and any credentials
     fetchJson(
       sbFetch,
-      `/rest/v1/profiles?select=id,school_id,role,full_name,created_at&school_id=eq.${schoolId}`,
+      `/rest/v1/profiles?select=id,school_id,role,full_name,created_at&school_id=eq.${encodedSchoolId}`,
       "profiles"
     ),
     fetchJson(
       sbFetch,
-      `/rest/v1/grades?select=id,school_id,academic_year_id,name,category,order_index,is_active&school_id=eq.${schoolId}${yearFilter}`,
+      `/rest/v1/grades?select=id,school_id,academic_year_id,name,category,order_index,is_active&school_id=eq.${encodedSchoolId}${yearFilter}`,
       "grades"
     ),
     fetchJson(
       sbFetch,
-      `/rest/v1/classrooms?select=id,school_id,academic_year_id,grade_id,room_number,room_name,join_code,is_active&school_id=eq.${schoolId}${yearFilter}`,
+      `/rest/v1/classrooms?select=id,school_id,academic_year_id,grade_id,room_number,room_name,join_code,is_active&school_id=eq.${encodedSchoolId}${yearFilter}`,
       "classrooms"
     ),
     fetchJson(
       sbFetch,
-      `/rest/v1/teachers?select=id,profile_id,school_id,full_name&school_id=eq.${schoolId}`,
+      `/rest/v1/teachers?select=id,profile_id,school_id,full_name&school_id=eq.${encodedSchoolId}`,
       "teachers"
     ),
     // Deliberately exclude pin_hash
     fetchJson(
       sbFetch,
-      `/rest/v1/students?select=id,profile_id,school_id,academic_year_id,grade_id,classroom_id,student_code,first_name,last_name,nickname,status,total_score&school_id=eq.${schoolId}${yearFilter}`,
+      `/rest/v1/students?select=id,profile_id,school_id,academic_year_id,grade_id,classroom_id,student_code,first_name,last_name,nickname,status,total_score&school_id=eq.${encodedSchoolId}${yearFilter}`,
       "students"
     ),
     fetchJson(
       sbFetch,
-      `/rest/v1/student_enrollments?select=id,student_id,school_id,academic_year_id,grade_id,classroom_id,status,enrolled_at&school_id=eq.${schoolId}${yearFilter}`,
+      `/rest/v1/student_enrollments?select=id,student_id,school_id,academic_year_id,grade_id,classroom_id,status,enrolled_at&school_id=eq.${encodedSchoolId}${yearFilter}`,
       "student_enrollments"
     ),
     fetchJson(
       sbFetch,
-      `/rest/v1/lessons?select=id,school_id,academic_year_id,grade_id,grade_label,subject,chapter_number,title,description,estimated_minutes,content_blocks,publish_all_in_grade,created_by_profile_id,status,explanation_policy,show_explanations,created_at,updated_at&school_id=eq.${schoolId}${yearFilter}`,
+      `/rest/v1/lessons?select=id,school_id,academic_year_id,grade_id,grade_label,subject,chapter_number,title,description,estimated_minutes,content_blocks,publish_all_in_grade,created_by_profile_id,status,explanation_policy,show_explanations,created_at,updated_at&school_id=eq.${encodedSchoolId}${yearFilter}`,
       "lessons"
     ),
     fetchJson(
       sbFetch,
-      `/rest/v1/quiz_attempts?select=id,student_id,lesson_id,academic_year_id,status,started_at,submitted_at,current_question_index,draft_answers,score,max_score,percentage,correct_count,wrong_count,unanswered_count${academicYearId ? `&academic_year_id=eq.${academicYearId}` : ""}`,
+      `/rest/v1/quiz_attempts?select=id,student_id,lesson_id,academic_year_id,status,started_at,submitted_at,current_question_index,draft_answers,score,max_score,percentage,correct_count,wrong_count,unanswered_count${academicYearId ? `&academic_year_id=eq.${encodedYearId}` : ""}`,
       "quiz_attempts"
     ),
     fetchJson(
       sbFetch,
-      `/rest/v1/scores?select=id,student_id,lesson_id,academic_year_id,best_score,max_score,attempts_count,last_submitted_at${academicYearId ? `&academic_year_id=eq.${academicYearId}` : ""}`,
+      `/rest/v1/scores?select=id,student_id,lesson_id,academic_year_id,best_score,max_score,attempts_count,last_submitted_at${academicYearId ? `&academic_year_id=eq.${encodedYearId}` : ""}`,
       "scores"
     ),
   ]);

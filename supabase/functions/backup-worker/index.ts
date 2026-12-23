@@ -53,8 +53,12 @@ Deno.serve(async (request: Request) => {
   for (const school of schools) {
     const idempotencyKey = `daily_full_${school.id}_${bkkDate}`;
     const existingRes = await sbFetch(
-      `/rest/v1/backup_runs?select=backup_id&idempotency_key=eq.${idempotencyKey}&limit=1`
+      `/rest/v1/backup_runs?select=backup_id&idempotency_key=eq.${encodeURIComponent(idempotencyKey)}&limit=1`
     );
+    if (!existingRes.ok) {
+      results.push({ schoolId: school.id, status: "query_failed" });
+      continue;
+    }
     const existing = await existingRes.json();
     if (Array.isArray(existing) && existing.length > 0) {
       results.push({ schoolId: school.id, status: "already_completed_today" });
@@ -89,7 +93,7 @@ Deno.serve(async (request: Request) => {
       }
 
       const totalRows = Object.values(tableCounts).reduce((a, b) => a + b, 0);
-      await sbFetch("/rest/v1/backup_runs", {
+      const runRes = await sbFetch("/rest/v1/backup_runs", {
         method: "POST",
         body: JSON.stringify({
           backup_id: backupId,
@@ -106,8 +110,11 @@ Deno.serve(async (request: Request) => {
           table_counts: tableCounts,
         }),
       });
+      if (!runRes.ok) {
+        throw new Error("BACKUP_RUN_RECORD_FAILED");
+      }
 
-      await sbFetch("/rest/v1/backup_audit_logs", {
+      const auditRes = await sbFetch("/rest/v1/backup_audit_logs", {
         method: "POST",
         body: JSON.stringify({
           school_id: school.id,
@@ -119,6 +126,9 @@ Deno.serve(async (request: Request) => {
           completed_at: new Date().toISOString(),
         }),
       });
+      if (!auditRes.ok) {
+        throw new Error("AUDIT_LOG_FAILED");
+      }
 
       results.push({ schoolId: school.id, status: "success", backupId });
     } catch (err) {
