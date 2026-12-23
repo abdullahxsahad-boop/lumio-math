@@ -8,6 +8,7 @@ data/
 !.env.example
 
 # Agent tools & local IDE files
+ai-company/
 .agents/
 .aider-desk/
 .autohand/
