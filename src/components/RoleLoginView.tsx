@@ -1251,7 +1251,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
               <button
                 type="button"
                 onClick={() => { setSelectedRole('admin'); setError(''); }}
-                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-700 hover:border-slate-900 hover:text-slate-900 active:scale-[0.99] transition"
+                className="mt-1 w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-800 transition"
               >
                 <ShieldCheck className="w-4 h-4" aria-hidden="true" />
                 เข้าสู่ระบบผู้ดูแลระบบ
@@ -1277,7 +1277,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                   <button
                     type="button"
                     onClick={() => { setSelectedRole('admin'); setError(''); }}
-                    className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-700 hover:border-slate-900 hover:text-slate-900 active:scale-[0.99] transition"
+                    className="mt-1 w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-800 transition"
                   >
                     <ShieldCheck className="w-4 h-4" aria-hidden="true" />
                     เข้าสู่ระบบผู้ดูแลระบบ
