@@ -1564,8 +1564,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <div className="divide-y divide-slate-100 space-y-4">
                     {pagedTeachers.map((t) => {
                       const yearAssign = getTeacherAssignmentForYear(t, selectedYear?.id ?? '');
+                      const gradeGroups = (['kindergarten', 'primary', 'secondary'] as const)
+                        .map((cat) => ({
+                          cat,
+                          label: cat === 'kindergarten' ? 'อนุบาล' : cat === 'primary' ? 'ประถมศึกษา' : 'มัธยมศึกษา',
+                          grades: activeGrades.filter((g) => g.category === cat),
+                        }))
+                        .filter((gr) => gr.grades.length > 0);
+                      const gradeByIdForRooms = new Map(yearGrades.map((g) => [g.id, g]));
+                      const roomGroups = (['kindergarten', 'primary', 'secondary'] as const)
+                        .map((cat) => ({
+                          cat,
+                          label: cat === 'kindergarten' ? 'อนุบาล' : cat === 'primary' ? 'ประถมศึกษา' : 'มัธยมศึกษา',
+                          rooms: yearClassrooms.filter((c) => gradeByIdForRooms.get(c.gradeId)?.category === cat),
+                        }))
+                        .filter((gr) => gr.rooms.length > 0);
                       return (
-                        <div key={t.id} className="pt-4 first:pt-0 space-y-3">
+                        <div key={t.id} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="font-bold text-sm text-slate-900">
                               {t.fullName}{' '}
@@ -1602,24 +1617,55 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           </div>
 
                           <div>
-                            <div className="text-[11px] font-semibold text-slate-500 mb-1.5">
-                              1) ระดับชั้นที่สร้างบทเรียนได้ (ปี {selectedYear?.yearLabel}):
+                            <div className="flex items-center justify-between gap-2 mb-1.5">
+                              <div className="text-[11px] font-semibold text-slate-500">
+                                1) ระดับชั้นที่สร้างบทเรียนได้ (ปี {selectedYear?.yearLabel}):
+                              </div>
+                              <span className="text-[11px] font-bold text-slate-400 shrink-0">
+                                เลือกแล้ว {yearAssign.assignedGradeIds.length}/{activeGrades.length}
+                              </span>
                             </div>
                             {activeGrades.length === 0 ? (
                               <p className="text-xs text-slate-500">ยังไม่มีระดับชั้นที่เปิดใช้งานในปีนี้</p>
                             ) : (
-                              <div className="flex flex-wrap gap-1.5">
-                                {activeGrades.map((g) => {
-                                  const hasGrade = yearAssign.assignedGradeIds.includes(g.id);
-                                  return (
+                              <div className="space-y-2">
+                                {gradeGroups.map((gr) => (
+                                  <div key={gr.cat} className="flex flex-wrap items-center gap-1.5">
+                                    <span className="w-[86px] shrink-0 text-[11px] font-bold text-slate-500">{gr.label}</span>
+                                    {gr.grades.map((g) => {
+                                      const hasGrade = yearAssign.assignedGradeIds.includes(g.id);
+                                      return (
+                                        <button
+                                          key={g.id}
+                                          type="button"
+                                          disabled={isSelectedYearArchived}
+                                          aria-pressed={hasGrade}
+                                          onClick={() => {
+                                            const nextGrades = hasGrade
+                                              ? yearAssign.assignedGradeIds.filter((id) => id !== g.id)
+                                              : [...yearAssign.assignedGradeIds, g.id];
+                                            onUpdateTeacherAssignments(
+                                              t.id,
+                                              selectedYear?.id ?? '',
+                                              nextGrades,
+                                              yearAssign.assignedClassroomIds
+                                            );
+                                          }}
+                                          className={`min-h-[40px] min-w-[44px] text-xs px-3 py-1.5 rounded-lg border transition disabled:opacity-50 ${
+                                            hasGrade
+                                              ? 'bg-indigo-600 text-white border-indigo-600 font-semibold shadow-xs'
+                                              : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-300 hover:text-indigo-700'
+                                          }`}
+                                        >
+                                          {g.name}
+                                        </button>
+                                      );
+                                    })}
                                     <button
-                                      key={g.id}
                                       type="button"
                                       disabled={isSelectedYearArchived}
                                       onClick={() => {
-                                        const nextGrades = hasGrade
-                                          ? yearAssign.assignedGradeIds.filter((id) => id !== g.id)
-                                          : [...yearAssign.assignedGradeIds, g.id];
+                                        const nextGrades = Array.from(new Set([...yearAssign.assignedGradeIds, ...gr.grades.map((g) => g.id)]));
                                         onUpdateTeacherAssignments(
                                           t.id,
                                           selectedYear?.id ?? '',
@@ -1627,39 +1673,66 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                           yearAssign.assignedClassroomIds
                                         );
                                       }}
-                                      className={`min-h-[36px] text-xs px-3 py-1.5 rounded-lg border transition disabled:opacity-50 ${
-                                        hasGrade
-                                          ? 'bg-slate-900 text-white border-slate-900 font-semibold'
-                                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                                      }`}
+                                      className="min-h-[40px] px-2 text-[11px] font-bold text-indigo-600 hover:underline disabled:opacity-50"
                                     >
-                                      {g.name}
+                                      เลือกทั้งกลุ่ม
                                     </button>
-                                  );
-                                })}
+                                  </div>
+                                ))}
                               </div>
                             )}
                           </div>
 
                           <div>
-                            <div className="text-[11px] font-semibold text-slate-500 mb-1.5">
-                              2) ห้องเรียนที่รับผิดชอบ (ปี {selectedYear?.yearLabel}):
+                            <div className="flex items-center justify-between gap-2 mb-1.5">
+                              <div className="text-[11px] font-semibold text-slate-500">
+                                2) ห้องเรียนที่รับผิดชอบ (ปี {selectedYear?.yearLabel}):
+                              </div>
+                              <span className="text-[11px] font-bold text-slate-400 shrink-0">
+                                เลือกแล้ว {yearAssign.assignedClassroomIds.length}/{yearClassrooms.length}
+                              </span>
                             </div>
                             {yearClassrooms.length === 0 ? (
                               <p className="text-xs text-slate-500">ยังไม่มีห้องเรียนในปีนี้</p>
                             ) : (
-                              <div className="flex flex-wrap gap-1.5">
-                                {yearClassrooms.map((c) => {
-                                  const hasRoom = yearAssign.assignedClassroomIds.includes(c.id);
-                                  return (
+                              <div className="space-y-2">
+                                {roomGroups.map((gr) => (
+                                  <div key={gr.cat} className="flex flex-wrap items-center gap-1.5">
+                                    <span className="w-[86px] shrink-0 text-[11px] font-bold text-slate-500">{gr.label}</span>
+                                    {gr.rooms.map((c) => {
+                                      const hasRoom = yearAssign.assignedClassroomIds.includes(c.id);
+                                      return (
+                                        <button
+                                          key={c.id}
+                                          type="button"
+                                          disabled={isSelectedYearArchived}
+                                          aria-pressed={hasRoom}
+                                          onClick={() => {
+                                            const nextRooms = hasRoom
+                                              ? yearAssign.assignedClassroomIds.filter((id) => id !== c.id)
+                                              : [...yearAssign.assignedClassroomIds, c.id];
+                                            onUpdateTeacherAssignments(
+                                              t.id,
+                                              selectedYear?.id ?? '',
+                                              yearAssign.assignedGradeIds,
+                                              nextRooms
+                                            );
+                                          }}
+                                          className={`min-h-[40px] min-w-[44px] text-xs px-3 py-1.5 rounded-lg border transition disabled:opacity-50 ${
+                                            hasRoom
+                                              ? 'bg-indigo-600 text-white border-indigo-600 font-semibold shadow-xs'
+                                              : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-300 hover:text-indigo-700'
+                                          }`}
+                                        >
+                                          {c.roomName}
+                                        </button>
+                                      );
+                                    })}
                                     <button
-                                      key={c.id}
                                       type="button"
                                       disabled={isSelectedYearArchived}
                                       onClick={() => {
-                                        const nextRooms = hasRoom
-                                          ? yearAssign.assignedClassroomIds.filter((id) => id !== c.id)
-                                          : [...yearAssign.assignedClassroomIds, c.id];
+                                        const nextRooms = Array.from(new Set([...yearAssign.assignedClassroomIds, ...gr.rooms.map((c) => c.id)]));
                                         onUpdateTeacherAssignments(
                                           t.id,
                                           selectedYear?.id ?? '',
@@ -1667,16 +1740,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                           nextRooms
                                         );
                                       }}
-                                      className={`min-h-[36px] text-xs px-3 py-1.5 rounded-lg border transition disabled:opacity-50 ${
-                                        hasRoom
-                                          ? 'bg-indigo-50 text-indigo-700 border-indigo-300 font-semibold'
-                                          : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-50'
-                                      }`}
+                                      className="min-h-[40px] px-2 text-[11px] font-bold text-indigo-600 hover:underline disabled:opacity-50"
                                     >
-                                      {c.roomName}
+                                      เลือกทั้งกลุ่ม
                                     </button>
-                                  );
-                                })}
+                                  </div>
+                                ))}
                               </div>
                             )}
                           </div>
