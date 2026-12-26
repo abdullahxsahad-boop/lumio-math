@@ -50,6 +50,115 @@
   --lumio-shadow-lg: 0 12px 28px rgba(15, 23, 42, 0.08), 0 4px 8px rgba(15, 23, 42, 0.04);
 }
 
+.lumio-app-shell {
+  background:
+    radial-gradient(ellipse at 88% 0%, rgba(191, 219, 254, 0.26), transparent 28rem),
+    linear-gradient(180deg, #f7faff 0%, #f3f6fb 100%);
+}
+
+.lumio-app-shell aside[class*="fixed"] {
+  color: #e2e8f0;
+  background:
+    radial-gradient(ellipse at 0% 0%, rgba(37, 99, 235, 0.24), transparent 42%),
+    linear-gradient(180deg, #0b1d3d 0%, #07162f 100%);
+  border-color: rgba(148, 163, 184, 0.14);
+  box-shadow: 8px 0 32px rgba(4, 14, 34, 0.12);
+}
+
+.lumio-app-shell aside[class*="fixed"] [class*="bg-slate-900"] {
+  background: linear-gradient(145deg, #2563eb, #0891b2);
+}
+
+.lumio-app-shell aside[class*="fixed"] nav button[aria-current="page"] {
+  background: linear-gradient(120deg, #2563eb, #1d4ed8);
+  box-shadow: 0 8px 18px rgba(37, 99, 235, 0.24);
+}
+
+.lumio-app-shell aside[class*="fixed"] nav button:not([aria-current="page"]) {
+  color: #cbd5e1;
+}
+
+.lumio-app-shell aside[class*="fixed"] nav button:not([aria-current="page"]):hover {
+  color: #fff;
+  background: rgba(255,255,255,.08);
+}
+
+.lumio-app-shell aside[class*="fixed"] [class*="bg-slate-50"] {
+  background: rgba(255,255,255,.07);
+  border-color: rgba(255,255,255,.1);
+}
+
+.lumio-app-shell aside[class*="fixed"] .text-slate-900,
+.lumio-app-shell aside[class*="fixed"] .text-slate-700,
+.lumio-app-shell aside[class*="fixed"] .text-slate-600 {
+  color: #e2e8f0;
+}
+
+.lumio-app-shell aside[class*="fixed"] .text-slate-500,
+.lumio-app-shell aside[class*="fixed"] .text-slate-400 {
+  color: #94a3b8;
+}
+
+.lumio-app-shell header.sticky {
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 8px 24px rgba(15, 35, 72, 0.035);
+}
+
+.lumio-app-shell [class*="shadow-[var(--lumio-shadow-sm)]"] {
+  border-color: rgba(203, 213, 225, 0.78);
+  box-shadow: 0 8px 24px rgba(15, 35, 72, 0.045), 0 1px 3px rgba(15, 35, 72, 0.035);
+}
+
+.lumio-student-home {
+  background:
+    radial-gradient(ellipse at 90% 18%, rgba(186,230,253,.32), transparent 25rem),
+    linear-gradient(180deg, #f1f8ff 0%, #f7faff 48%, #f1f6fc 100%);
+}
+.lumio-student-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 15% 0%, rgba(103,214,245,.3), transparent 32%),
+    linear-gradient(118deg, #073878 0%, #0754a5 54%, #0787c8 100%);
+  box-shadow: 0 14px 32px rgba(7, 56, 120, .18);
+}
+.lumio-student-hero::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  width: 18rem;
+  height: 18rem;
+  right: -8rem;
+  top: -11rem;
+  border: 1px solid rgba(255,255,255,.18);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2rem rgba(255,255,255,.035), 0 0 0 4rem rgba(255,255,255,.025);
+}
+.lumio-student-hero > div { position: relative; }
+.lumio-progress-card {
+  border-color: rgba(125,211,252,.8);
+  box-shadow: 0 12px 28px rgba(14,116,180,.07);
+}
+.lumio-lesson-card {
+  min-height: 176px;
+  border-color: rgba(186,230,253,.85);
+  box-shadow: 0 8px 24px rgba(15, 45, 80, .055);
+  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+.lumio-lesson-card:hover {
+  transform: translateY(-2px);
+  border-color: #38bdf8;
+  box-shadow: 0 16px 32px rgba(14,116,180,.12);
+}
+@media (prefers-reduced-motion: reduce) {
+  .lumio-lesson-card { transition: none; }
+  .lumio-lesson-card:hover { transform: none; }
+}
+@media (max-width: 767px) {
+  .lumio-student-home { padding-bottom: max(3rem, env(safe-area-inset-bottom)); }
+}
+
 @layer base {
   html {
     font-family: 'IBM Plex Sans Thai', 'Anuphan', system-ui, -apple-system, sans-serif;

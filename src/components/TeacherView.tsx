@@ -760,7 +760,9 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
               />
             ) : (
               <div className="divide-y divide-slate-100">
-                {scopedLessons.map((les) => {
+                {[...scopedLessons]
+                  .sort((a, b) => a.gradeLabel.localeCompare(b.gradeLabel, 'th') || a.subject.localeCompare(b.subject, 'th') || a.chapterNumber - b.chapterNumber || a.title.localeCompare(b.title, 'th'))
+                  .map((les) => {
                   const targetLabel = les.publishToAllClassroomsInGrade
                     ? `ทุกห้องใน ${les.gradeLabel}`
                     : les.targetClassroomIds
@@ -930,7 +932,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                       )}
                     </div>
                   );
-                })}
+                  })}
               </div>
             )}
           </Card>

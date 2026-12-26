@@ -6,6 +6,7 @@ data/
 .env
 .env.*
 !.env.example
+supabase/.temp/
 
 # Agent tools & local IDE files
 ai-company/

@@ -30,7 +30,7 @@ interface RoleLoginViewProps {
   isSupabaseMode: boolean;
   currentAcademicYearId: string;
   onLoginProfile: (profileId: string) => void;
-  onAuthenticateStudent: (studentCode: string, pin: string) => Promise<void>;
+  onAuthenticateStudent: (classroomId: string, studentCode: string, pin: string) => Promise<void>;
   onAuthenticateStaff: (email: string, password: string, role: 'teacher' | 'admin') => Promise<void>;
   onRegisterStudentRemote: (params: { classroomId: string; joinCode: string; firstName: string; lastName: string; nickname?: string; studentCode: string; pin: string }) => Promise<void>;
   onRegisterStudent: (params: {
@@ -274,6 +274,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
   const handleSelectStudent = (stu: StudentRecord) => {
     setSelectedStudentId(stu.id);
     setStudentQuery(formatStudentLabel(stu));
+    setPinInput('');
     setIsDropdownOpen(false);
     setHighlightedIndex(-1);
     setError('');
@@ -288,8 +289,18 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
     setSelectedStudentId('');
     setStudentQuery('');
     setDebouncedQuery('');
+    setPinInput('');
+    setShowPin(false);
     setIsDropdownOpen(false);
     setHighlightedIndex(-1);
+  };
+
+  const focusField = (id: string) => {
+    requestAnimationFrame(() => {
+      const el = document.getElementById(id);
+      el?.focus();
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   };
 
   const handleResetPinByJoinCode = async () => {
@@ -339,15 +350,20 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
 
     if (!matchedClassroom) {
       setError('กรุณาค้นหาและเลือกห้องเรียนของคุณก่อนเข้าสู่ระบบ');
+      focusField('classroom-search-combobox');
       return;
     }
 
     if (studentMode === 'existing') {
       if (isSupabaseMode) {
-        if (!studentQuery.trim()) { setError('กรุณากรอกรหัสนักเรียน'); return; }
-        if (!pinInput.trim()) { setError('กรุณากรอกรหัส PIN'); return; }
+        if (!studentQuery.trim()) { setError('กรุณากรอกรหัสนักเรียน'); focusField('student-search-combobox'); return; }
+        if (!pinInput.trim()) { setError('กรุณากรอกรหัส PIN'); focusField('student-pin-input'); return; }
+        // When a name is picked from the dropdown the query holds "[CODE] ชื่อ นามสกุล"
+        // — the server must receive only the student code, scoped to the classroom.
+        const bracketedCode = studentQuery.trim().match(/^\[([^\]]+)\]/)?.[1];
+        const studentCode = selectedStudent?.studentCode ?? bracketedCode ?? studentQuery.trim();
         setIsAuthenticating(true);
-        try { await onAuthenticateStudent(studentQuery.trim(), pinInput); }
+        try { await onAuthenticateStudent(matchedClassroom.id, studentCode, pinInput); }
         catch (err) { setError(err instanceof Error ? err.message : 'เข้าสู่ระบบไม่สำเร็จ'); }
         finally { setIsAuthenticating(false); }
         return;
@@ -356,18 +372,13 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
         setError('ยังไม่มีรายชื่อนักเรียนในห้องนี้ กรุณาเลือก "ลงทะเบียนนักเรียนใหม่"');
         return;
       }
-      const target = classroomStudents.find((s) => s.id === selectedStudentId);
+      const typedCode = (studentQuery.trim().match(/^\[([^\]]+)\]/)?.[1] ?? studentQuery.trim()).toLowerCase();
+      const target =
+        classroomStudents.find((s) => s.id === selectedStudentId) ??
+        classroomStudents.find((s) => s.studentCode.toLowerCase() === typedCode);
       if (!target) {
         setError('กรุณาค้นหาและเลือกรายชื่อนักเรียนจากรายการแนะนำก่อนเข้าสู่ระบบ');
-        return;
-      }
-
-      if (isSupabaseMode) {
-        if (!pinInput.trim()) { setError('กรุณากรอกรหัส PIN'); return; }
-        setIsAuthenticating(true);
-        try { await onAuthenticateStudent(target.studentCode, pinInput); }
-        catch (err) { setError(err instanceof Error ? err.message : 'เข้าสู่ระบบไม่สำเร็จ'); }
-        finally { setIsAuthenticating(false); }
+        focusField('student-search-combobox');
         return;
       }
 
@@ -381,6 +392,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
 
       if (!pinInput.trim()) {
         setError('กรุณากรอกรหัส PIN');
+        focusField('student-pin-input');
         return;
       }
 
@@ -803,6 +815,12 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                     aria-haspopup="listbox"
                     onKeyDown={(e) => {
                       if (e.key === 'Escape') setIsClassroomOpen(false);
+                      if (e.key === 'ArrowDown') setIsClassroomOpen(true);
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (matchedClassrooms[0]) handleSelectClassroom(matchedClassrooms[0]);
+                        else if (matchedGrades[0]) handleSelectGrade(matchedGrades[0]);
+                      }
                     }}
                     onChange={(e) => {
                       setClassroomQuery(e.target.value);
@@ -824,7 +842,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                       type="button"
                       onClick={handleClearClassroom}
                       aria-label="ล้างการเลือกห้องเรียน"
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -980,6 +998,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                           setStudentQuery(val);
                           if (selectedStudent && val !== formatStudentLabel(selectedStudent)) {
                             setSelectedStudentId('');
+                            setPinInput('');
                           }
                           setIsDropdownOpen(true);
                           setError('');
@@ -1030,7 +1049,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                           type="button"
                           onClick={handleClearStudent}
                           aria-label="ล้างการค้นหา"
-                          className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition"
                         >
                           <X className="w-4 h-4" />
                         </button>
@@ -1107,7 +1126,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                         autoComplete="off"
                         value={pinInput}
                         onChange={(e) => {
-                          setPinInput(e.target.value);
+                          setPinInput(e.target.value.replace(/\D/g, ''));
                           setError('');
                         }}
                         placeholder="กรอกรหัส PIN 4–6 หลัก"
@@ -1117,7 +1136,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                         type="button"
                         onClick={() => setShowPin((v) => !v)}
                         aria-label={showPin ? 'ซ่อนรหัส PIN' : 'แสดงรหัส PIN'}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition"
                       >
                         {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -1131,7 +1150,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                     {isSupabaseMode && (
                       <button
                         type="button"
-                        onClick={() => { setForgotPinCode(studentQuery); setForgotPinMsg(null); setShowForgotPin(true); }}
+                        onClick={() => { setForgotPinCode(selectedStudent?.studentCode ?? studentQuery.trim().match(/^\[([^\]]+)\]/)?.[1] ?? studentQuery.trim()); setForgotPinMsg(null); setShowForgotPin(true); }}
                         className="mt-1 min-h-[44px] px-1 text-xs font-semibold text-slate-500 underline-offset-2 hover:underline"
                       >
                         ลืม PIN?
@@ -1216,7 +1235,7 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
                         inputMode="numeric"
                         maxLength={6}
                         value={newPin}
-                        onChange={(e) => setNewPin(e.target.value)}
+                        onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
                         placeholder="4 หลัก+"
                         className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                       />

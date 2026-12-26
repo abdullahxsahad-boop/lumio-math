@@ -15,7 +15,7 @@ export interface DataRepository {
   loadDatabaseAsync(): Promise<AppDatabase>;
   saveDatabaseAsync(db: AppDatabase, role?: 'teacher' | 'admin'): Promise<void>;
   getSessionProfileId(): Promise<string | null>;
-  authenticateStudent(schoolCode: string, studentCode: string, pin: string): Promise<string>;
+  authenticateStudent(schoolCode: string, classroomId: string, studentCode: string, pin: string): Promise<string>;
   authenticateStaff(email: string, password: string, role: 'teacher' | 'admin'): Promise<string>;
   registerStudentRemote(input: { classroomId: string; joinCode: string; firstName: string; lastName: string; nickname?: string; studentCode: string; pin: string }): Promise<string>;
   signOutAsync(): Promise<void>;
@@ -348,7 +348,7 @@ export class SupabaseAdapter implements DataRepository {
   loadDatabaseAsync(): Promise<AppDatabase> { return this.remote.loadDatabase(); }
   saveDatabaseAsync(db: AppDatabase, role: 'teacher' | 'admin' = 'admin'): Promise<void> { return this.remote.saveDatabase(db, role); }
   getSessionProfileId(): Promise<string | null> { return this.remote.getSessionProfileId(); }
-  authenticateStudent(schoolCode: string, studentCode: string, pin: string): Promise<string> { return this.remote.authenticateStudent(schoolCode, studentCode, pin); }
+  authenticateStudent(schoolCode: string, classroomId: string, studentCode: string, pin: string): Promise<string> { return this.remote.authenticateStudent(schoolCode, classroomId, studentCode, pin); }
   authenticateStaff(email: string, password: string, role: 'teacher' | 'admin'): Promise<string> { return this.remote.authenticateStaff(email, password, role); }
   registerStudentRemote(input: { classroomId: string; joinCode: string; firstName: string; lastName: string; nickname?: string; studentCode: string; pin: string }): Promise<string> { return this.remote.registerStudent(input); }
   signOutAsync(): Promise<void> { return this.remote.signOut(); }

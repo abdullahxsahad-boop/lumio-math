@@ -78,7 +78,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   }, [mobileDrawerOpen]);
 
   return (
-    <div className="min-h-screen bg-[var(--lumio-bg,#F6F7F9)] flex flex-col md:flex-row">
+    <div className="lumio-app-shell min-h-screen bg-[var(--lumio-bg,#F6F7F9)] flex flex-col md:flex-row">
       {/* Collapsible Desktop Sidebar */}
       <aside
         className={`hidden md:flex md:flex-col md:fixed md:inset-y-0 bg-white border-r border-slate-200/90 z-20 transition-all duration-200 ${

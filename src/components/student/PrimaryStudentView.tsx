@@ -552,8 +552,8 @@ export const PrimaryStudentView: React.FC<StudentExperienceProps> = ({
   ).length;
 
   return (
-    <div className="min-h-screen bg-sky-50/60 pb-12 overflow-x-hidden">
-      <header className="bg-sky-600 text-white px-4 py-4">
+    <div className="lumio-student-home min-h-screen bg-sky-50/60 pb-12 overflow-x-hidden">
+      <header className="lumio-student-hero bg-sky-600 text-white px-4 py-5 sm:py-7">
         <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="text-xs text-sky-100 truncate">
@@ -601,7 +601,7 @@ export const PrimaryStudentView: React.FC<StudentExperienceProps> = ({
 
         {activeTab === 'lessons' && (
           <div className="space-y-4">
-            <div className="bg-white rounded-3xl p-5 border-2 border-sky-200 space-y-2.5">
+            <div className="lumio-progress-card bg-white rounded-3xl p-5 border-2 border-sky-200 space-y-2.5">
               <div className="flex justify-between text-xs font-bold text-sky-800">
                 <span>ความก้าวหน้าการเรียนของหนู</span>
                 <span>
@@ -672,7 +672,7 @@ export const PrimaryStudentView: React.FC<StudentExperienceProps> = ({
                       key={les.id}
                       type="button"
                       onClick={() => setSelectedLessonId(les.id)}
-                      className="bg-white rounded-3xl p-5 border-2 border-sky-200 hover:border-sky-500 text-left transition space-y-2 flex flex-col justify-between shadow-xs"
+                      className="lumio-lesson-card bg-white rounded-3xl p-5 border-2 border-sky-200 hover:border-sky-500 text-left transition space-y-2 flex flex-col justify-between shadow-xs"
                     >
                       <div className="space-y-1.5 w-full">
                         <div className="flex items-center justify-between gap-2 text-xs font-bold text-sky-700">

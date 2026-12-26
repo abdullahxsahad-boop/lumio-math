@@ -1,6 +1,7 @@
 ﻿import { createClient } from "npm:@supabase/supabase-js@2";
 import { classroomJoinCodeMatches } from "../_shared/classroomJoinCode.ts";
 import { handleCorsPreflight, jsonResponse, resolveAllowedOrigin } from "../_shared/http.ts";
+import { studentMatchesLoginScope } from "../_shared/studentLoginScope.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
 const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -106,7 +107,7 @@ Deno.serve(async (request) => {
     const ip = request.headers.get("cf-connecting-ip") ?? request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
     const identity = action === "register"
       ? `${String(body?.classroomId ?? "")}:${String(body?.studentCode ?? "").trim().toLowerCase()}`
-      : `${String(body?.schoolCode ?? "").trim().toLowerCase()}:${String(body?.studentCode ?? "").trim().toLowerCase()}`;
+      : `${String(body?.schoolCode ?? "").trim().toLowerCase()}:${String(body?.classroomId ?? "").trim().toLowerCase()}:${String(body?.studentCode ?? "").trim().toLowerCase()}`;
     const bucket = await sha256(`${ip}:${identity}`);
     const registrationBucket = await sha256(`registration:${ip}:${String(body?.classroomId ?? "")}`);
     const check = async (failure = false, clear = false, bucketKey = bucket) => admin.rpc("check_student_pin_auth_limit", {
@@ -192,15 +193,26 @@ Deno.serve(async (request) => {
       return json({ ok: true }, 200, origin);
     }
 
-    if (action !== "login" || typeof body?.schoolCode !== "string" || typeof body?.studentCode !== "string" || typeof body?.pin !== "string") {
+    if (action !== "login" || typeof body?.schoolCode !== "string" || typeof body?.classroomId !== "string" || !body.classroomId.trim() || typeof body?.studentCode !== "string" || typeof body?.pin !== "string") {
       return json({ error: "INVALID_REQUEST" }, 400, origin);
     }
     const { data: school } = await admin.from("schools").select("id").eq("code", body.schoolCode.trim()).maybeSingle();
-    const { data: student } = school
-      ? await admin.from("students").select("id,profile_id,pin_hash,status,profiles!inner(auth_user_id,school_id,role)").eq("school_id", school.id).eq("student_code", body.studentCode.trim()).maybeSingle()
+    const { data: classroom } = school
+      ? await admin.from("classrooms").select("id,school_id,academic_year_id,is_active").eq("id", body.classroomId.trim()).eq("school_id", school.id).eq("is_active", true).maybeSingle()
+      : { data: null };
+    const { data: student } = school && classroom
+      ? await admin.from("students").select("id,profile_id,pin_hash,status,school_id,academic_year_id,classroom_id,profiles!inner(auth_user_id,school_id,role)").eq("school_id", school.id).eq("student_code", body.studentCode.trim()).eq("academic_year_id", classroom.academic_year_id).eq("classroom_id", classroom.id).maybeSingle()
+      : { data: null };
+    const { data: enrollment } = student && classroom
+      ? await admin.from("student_enrollments").select("school_id,academic_year_id,classroom_id,status").eq("student_id", (student as any).id).eq("school_id", school?.id).eq("academic_year_id", classroom.academic_year_id).eq("classroom_id", classroom.id).eq("status", "active").maybeSingle()
       : { data: null };
     const pinHash = (student as any)?.pin_hash as string | undefined;
-    const isValid = Boolean(student && (student as any).status === "active" && (
+    const isValid = studentMatchesLoginScope({
+      schoolId: school?.id ?? "",
+      classroom: classroom as any,
+      student: student as any,
+      enrollment: enrollment as any,
+    }) && Boolean(student && (
       pinHash?.startsWith("h_") ? legacyHash(body.pin) === pinHash : await verifyPin(body.pin, pinHash ?? "")
     ));
     if (!isValid) {

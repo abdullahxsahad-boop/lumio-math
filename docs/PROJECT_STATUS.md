@@ -1,6 +1,6 @@
 # LUMIO — สรุปสถานะโปรเจกต์และการประเมินความพร้อม
 
-**อัปเดต:** 22 ธันวาคม 2026
+**อัปเดต:** 26 ธันวาคม 2026
 **เว็บใช้งานจริง:** https://abdullahxsahad-boop.github.io/lumio-math/
 **Supabase:** `lumio-staging-sg` (ref `plewybkegllrifpvsydn`, Singapore)
 **Repo:** `abdullahxsahad-boop/lumio-math` branch `main`
@@ -16,7 +16,7 @@
 
 | ด้าน | ความพร้อม | หมายเหตุ |
 |---|---|---|
-| ฐานข้อมูล Supabase + RLS + RPC | **95%** | ครบ 13 migrations รันบน staging จริงและทดสอบบน PostgreSQL 16 แล้ว |
+| ฐานข้อมูล Supabase + RLS + RPC | **95%** | ครบ 14 migrations รันบน staging จริงและทดสอบบน PostgreSQL 16 แล้ว |
 | Edge Functions (4 ตัว) | **95%** | Deploy ACTIVE ทั้งหมด ทดสอบ directory/register/login/reset แล้ว |
 | เว็บแอป (GitHub Pages) | **90%** | โหมด Supabase ทำงานจริง เหลือเก็บงาน UI เล็กน้อยตามการใช้งานจริง |
 | ระบบยืนยันตัวตน (Admin/ครู/PIN นักเรียน) | **90%** | ทุกเส้นทางทดสอบผ่านแล้ว ยกเว้นส่งอีเมลรีเซ็ตรหัสให้ครูที่ใช้โดเมนทดสอบ |
@@ -35,7 +35,7 @@
 ## 2. สิ่งที่ทำเสร็จแล้ว
 
 ### ฐานข้อมูลและ Backend
-- [x] Migration 12 ไฟล์ตั้งต้น + อีก 1 ไฟล์ (จำกัดการรีเซ็ตรหัส/PIN รายสัปดาห์) = **13 ไฟล์** รันบน Supabase staging จริง ลำดับถูกต้อง
+- [x] Migration **14 ไฟล์** รันบน Supabase staging จริง ลำดับถูกต้อง
 - [x] Seed โรงเรียน `SCH-001` ปีการศึกษา 2569 ระดับชั้น อ.1–ม.6 (15 ชั้น) ห้องละ 1 ห้อง (15 ห้อง)
 - [x] ตาราง public 21 ตาราง, RLS policies 29 รายการ, Storage bucket สำรอง `lumio-backups` (ส่วนตัว)
 - [x] แก้ไข/เสริมความปลอดภัย: แยกข้อมูลตามปีการศึกษา, นโยบายเฉลย 3 แบบ, Admin เดียวต่อโรงเรียน,
@@ -77,7 +77,7 @@
 | รายการ | ผล |
 |---|---|
 | Migration ทั้งชุดบน PostgreSQL 16 (Docker) | ผ่าน |
-| Migration บน Supabase staging จริง | ผ่าน 13/13 |
+| Migration บน Supabase staging จริง | ผ่าน 14/14 |
 |  unit tests (`npm test`) / TypeScript / Build | ผ่าน |
 | ล็อกอิน Admin บนเว็บจริง | ผ่าน (DB มี Admin 1 คน) |
 | ล็อกอินครูจำลอง | ผ่าน |

@@ -380,18 +380,43 @@ export class SupabaseDataRepository {
     if (error || !data?.ok) throw new Error(data?.error === 'ACCOUNT_NOT_FOUND' ? 'ไม่พบบัญชีนักเรียนนี้แล้ว' : 'รีเซ็ต PIN นักเรียนไม่สำเร็จ กรุณาลองใหม่');
   }
 
-  async authenticateStudent(schoolCode: string, studentCode: string, pin: string): Promise<string> {
+  async authenticateStudent(schoolCode: string, classroomId: string, studentCode: string, pin: string): Promise<string> {
     const { data, error } = await this.client.functions.invoke('student-pin-auth', {
-      body: { action: 'login', schoolCode, studentCode, pin },
+      body: { action: 'login', schoolCode, classroomId, studentCode, pin },
     });
-    if (error || !data?.session) throw new Error(data?.error === 'RATE_LIMITED' ? 'กรอก PIN ผิดหลายครั้ง กรุณารอสักครู่' : 'รหัสนักเรียนหรือ PIN ไม่ถูกต้อง');
+    if (error || !data?.session) throw new Error(data?.error === 'RATE_LIMITED' ? 'กรอก PIN ผิดหลายครั้ง กรุณารอสักครู่' : 'รหัสนักเรียนหรือ PIN ไม่ถูกต้อง หรือไม่ตรงกับห้องที่เลือก');
     const { error: sessionError } = await this.client.auth.setSession(data.session);
     if (sessionError) throw new Error('เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่');
     const { data: user } = await this.client.auth.getUser();
     if (!user.user) throw new Error('ไม่พบ session ผู้ใช้');
     const { data: profile, error: profileError } = await (this.client as any).from('profiles')
-      .select('id,role').eq('auth_user_id', user.user.id).single();
-    if (profileError || profile?.role !== 'student') throw new Error('บัญชีนักเรียนไม่ถูกต้อง');
+      .select('id,role,school_id').eq('auth_user_id', user.user.id).single();
+    if (profileError || profile?.role !== 'student') {
+      await this.client.auth.signOut();
+      throw new Error('บัญชีนักเรียนไม่ถูกต้อง');
+    }
+    const { data: student, error: studentError } = await (this.client as any).from('students')
+      .select('id,school_id,academic_year_id,classroom_id,status')
+      .eq('profile_id', profile.id).maybeSingle();
+    const { data: enrollment, error: enrollmentError } = student
+      ? await (this.client as any).from('student_enrollments')
+        .select('id')
+        .eq('student_id', student.id)
+        .eq('school_id', profile.school_id)
+        .eq('academic_year_id', student.academic_year_id)
+        .eq('classroom_id', classroomId)
+        .eq('status', 'active')
+        .maybeSingle()
+      : { data: null, error: null };
+    if (
+      studentError || enrollmentError || !student || !enrollment ||
+      student.school_id !== profile.school_id ||
+      student.status !== 'active' ||
+      student.classroom_id !== classroomId
+    ) {
+      await this.client.auth.signOut();
+      throw new Error('รหัสนักเรียนหรือ PIN ไม่ถูกต้อง หรือไม่ตรงกับห้องที่เลือก');
+    }
     return profile.id as string;
   }
 
