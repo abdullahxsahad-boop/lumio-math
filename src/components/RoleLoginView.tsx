@@ -439,7 +439,14 @@ export const RoleLoginView: React.FC<RoleLoginViewProps> = ({
         await onRegisterStudentRemote({ ...input, joinCode: newJoinCode });
       } else onRegisterStudent(input);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'ไม่สามารถลงทะเบียนนักเรียนได้');
+      const message = err instanceof Error ? err.message : 'ไม่สามารถลงทะเบียนนักเรียนได้';
+      setError(message);
+      if (message.includes('ลงทะเบียนในระบบแล้ว')) {
+        setStudentMode('existing');
+        setStudentQuery(newCode.trim());
+        setSelectedStudentId('');
+        focusField(isSupabaseMode ? 'student-pin-input' : 'student-search-combobox');
+      }
     } finally {
       setIsAuthenticating(false);
     }

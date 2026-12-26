@@ -132,6 +132,10 @@ Deno.serve(async (request) => {
         if (!failed.data?.[0]?.allowed) return json({ error: "RATE_LIMITED", retryAfter: failed.data?.[0]?.retry_after_seconds ?? 900 }, 429, origin);
         return json({ error: "INVALID_REGISTRATION" }, 403, origin);
       }
+      const { data: existingStudent, error: existingError } = await admin.from("students")
+        .select("id").eq("school_id", room.school_id).eq("student_code", studentCode.trim()).maybeSingle();
+      if (existingError) throw existingError;
+      if (existingStudent) return json({ error: "STUDENT_ALREADY_REGISTERED" }, 409, origin);
       const schoolCode = (room as any).schools?.code;
       const profileId = crypto.randomUUID();
       const email = `student.${profileId}@auth.lumio.local`;
@@ -139,9 +143,17 @@ Deno.serve(async (request) => {
       const createdAuth = await admin.auth.admin.createUser({ email, password, email_confirm: true });
       if (createdAuth.error || !createdAuth.data.user) throw createdAuth.error ?? new Error("AUTH_USER_CREATE_FAILED");
       const profile = await admin.from("profiles").insert({ id: profileId, auth_user_id: createdAuth.data.user.id, school_id: room.school_id, role: "student", full_name: `${firstName.trim()} ${lastName.trim()}`.trim() });
-      if (profile.error) throw profile.error;
+      if (profile.error) {
+        await admin.auth.admin.deleteUser(createdAuth.data.user.id);
+        throw profile.error;
+      }
       const student = await admin.from("students").insert({ profile_id: profileId, school_id: room.school_id, academic_year_id: room.academic_year_id, grade_id: room.grade_id, classroom_id: room.id, student_code: studentCode.trim(), first_name: firstName.trim(), last_name: lastName.trim(), nickname: typeof nickname === "string" ? nickname.trim() || null : null, status: "active", pin_hash: await hashPin(pin), total_score: 0 }).select("id").single();
-      if (student.error || !student.data) throw student.error ?? new Error("STUDENT_CREATE_FAILED");
+      if (student.error || !student.data) {
+        await admin.from("profiles").delete().eq("id", profileId);
+        await admin.auth.admin.deleteUser(createdAuth.data.user.id);
+        if ((student.error as any)?.code === "23505") return json({ error: "STUDENT_ALREADY_REGISTERED" }, 409, origin);
+        throw student.error ?? new Error("STUDENT_CREATE_FAILED");
+      }
       const enrollment = await admin.from("student_enrollments").insert({ student_id: student.data.id, school_id: room.school_id, academic_year_id: room.academic_year_id, grade_id: room.grade_id, classroom_id: room.id, status: "active" });
       if (enrollment.error) throw enrollment.error;
       const cleared = await check(false, true);

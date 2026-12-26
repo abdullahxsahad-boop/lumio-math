@@ -208,15 +208,17 @@ export function useAppStore() {
       throw new Error('ห้องเรียนนี้ไม่ได้อยู่ในปีการศึกษาปัจจุบันของโรงเรียน');
     }
 
+    const normalizedCode = params.studentCode.trim().toLowerCase();
     const existing = db.students.find(
       (s) =>
-        s.academicYearId === classroom.academicYearId &&
-        s.studentCode === params.studentCode.trim()
+        s.schoolId === db.school.id &&
+        s.status === 'active' &&
+        s.studentCode.trim().toLowerCase() === normalizedCode
     );
 
     if (existing) {
       throw new Error(
-        'รหัสนักเรียนนี้ถูกลงทะเบียนในปีการศึกษานี้แล้ว กรุณาเลือกแท็บ "มีชื่อในห้องแล้ว" และกรอก PIN เพื่อเข้าสู่ระบบ'
+        'รหัสนักเรียนนี้ลงทะเบียนในระบบแล้ว กรุณาเลือกแท็บ "มีชื่อในห้องแล้ว" และกรอก PIN เพื่อเข้าสู่ระบบ'
       );
     }
 
