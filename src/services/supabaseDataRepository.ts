@@ -422,10 +422,14 @@ export class SupabaseDataRepository {
 
   async registerStudent(input: { classroomId: string; joinCode: string; firstName: string; lastName: string; nickname?: string; studentCode: string; pin: string }): Promise<string> {
     const { data, error } = await this.client.functions.invoke('student-pin-auth', { body: { action: 'register', ...input } });
+    let serverErrorCode: string | undefined = data?.error;
+    if (!serverErrorCode && (error as any)?.context?.json) {
+      try { serverErrorCode = (await (error as any).context.json())?.error; } catch { /* keep generic message */ }
+    }
     if (error || !data?.session) throw new Error(
-      data?.error === 'STUDENT_ALREADY_REGISTERED'
+      serverErrorCode === 'STUDENT_ALREADY_REGISTERED'
         ? 'รหัสนักเรียนนี้ลงทะเบียนในระบบแล้ว กรุณาเข้าสู่ระบบด้วย PIN ของคุณที่แท็บ "มีชื่อในห้องแล้ว"'
-        : data?.error === 'RATE_LIMITED' ? 'มีการลงทะเบียนบ่อยเกินไป กรุณารอสักครู่' : 'ลงทะเบียนไม่สำเร็จ ตรวจสอบข้อมูลและลองใหม่',
+        : serverErrorCode === 'RATE_LIMITED' ? 'มีการลงทะเบียนบ่อยเกินไป กรุณารอสักครู่' : 'ลงทะเบียนไม่สำเร็จ ตรวจสอบข้อมูลและลองใหม่',
     );
     const { error: sessionError } = await this.client.auth.setSession(data.session);
     if (sessionError) throw new Error('ลงทะเบียนแล้วแต่เข้าสู่ระบบไม่สำเร็จ กรุณาลองเข้าสู่ระบบ');
