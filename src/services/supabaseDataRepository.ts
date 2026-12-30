@@ -88,6 +88,10 @@ export class SupabaseDataRepository {
     return this.serverClockOffsetMs;
   }
 
+  isPhase1SecurityReady(): boolean {
+    return this.hasPhase1SecurityColumns;
+  }
+
   private captureServerNow(serverNow?: unknown): void {
     if (typeof serverNow !== 'string') return;
     const ms = Date.parse(serverNow);
@@ -125,9 +129,7 @@ export class SupabaseDataRepository {
     let lessonRooms = rawLessonRooms;
     let questions = rawQuestions;
     const activeProfile = profiles.find((profile) => profile.auth_user_id === authData.user?.id);
-    if (activeProfile && 'pdpa_consented_at' in activeProfile) {
-      this.hasPhase1SecurityColumns = true;
-    }
+    this.hasPhase1SecurityColumns = Boolean(activeProfile && 'pdpa_consented_at' in activeProfile);
 
     let studentSecurityMustChangePin = false;
     let studentTempPinExpiresAt: string | undefined;
@@ -650,7 +652,13 @@ export class SupabaseDataRepository {
 
   async acceptPdpaNotice(version = '1.0'): Promise<string> {
     const { data, error } = await (this.client as any).rpc('accept_pdpa_notice', { p_version: version });
-    if (error || !data?.ok) throw new Error('บันทึกการรับทราบประกาศ PDPA ไม่สำเร็จ');
+    if (error || !data?.ok) {
+      throw new Error(
+        error?.message
+          ? `บันทึกการรับทราบประกาศ PDPA ไม่สำเร็จ (${error.message})`
+          : 'บันทึกการรับทราบประกาศ PDPA ไม่สำเร็จ'
+      );
+    }
     return data.pdpa_consented_at as string;
   }
 

@@ -1740,6 +1740,7 @@ export function useAppStore() {
     repositoryMode: repository.mode,
     repositoryModeLabel: repository.modeLabel,
     serverClockOffsetMs: repository.getServerClockOffsetMs(),
+    isPhase1SecurityReady: repository.isPhase1SecurityReady(),
     isRepositoryReady,
     repositoryError,
     saveError,

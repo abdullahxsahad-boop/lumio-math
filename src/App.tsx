@@ -44,6 +44,7 @@ export function App() {
     repositoryModeLabel,
     repositoryMode,
     serverClockOffsetMs,
+    isPhase1SecurityReady,
     isRepositoryReady,
     repositoryError,
     saveError,
@@ -166,7 +167,9 @@ export function App() {
     </>
   );
 
-  const needsPdpaAck = Boolean(repositoryMode === 'supabase' && !currentUser.pdpaConsentedAt);
+  const needsPdpaAck = Boolean(
+    repositoryMode === 'supabase' && isPhase1SecurityReady && !currentUser.pdpaConsentedAt
+  );
 
   if (currentUser.role === 'student' && currentStudent) {
     if (currentStudent.mustChangePin) {

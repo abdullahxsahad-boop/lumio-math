@@ -15,6 +15,7 @@ interface DataRepository {
   loadDatabaseAsync(): Promise<AppDatabase>;
   saveDatabaseAsync(db: AppDatabase, role?: 'teacher' | 'admin'): Promise<void>;
   getServerClockOffsetMs(): number;
+  isPhase1SecurityReady(): boolean;
   getSessionProfileId(): Promise<string | null>;
   authenticateStudent(schoolCode: string, classroomId: string, studentCode: string, pin: string): Promise<string>;
   authenticateStaff(email: string, password: string, role: 'teacher' | 'admin'): Promise<string>;
@@ -194,6 +195,7 @@ export class LocalStorageAdapter implements DataRepository {
   async loadDatabaseAsync(): Promise<AppDatabase> { return this.loadDatabase(); }
   async saveDatabaseAsync(db: AppDatabase): Promise<void> { this.saveDatabase(db); }
   getServerClockOffsetMs(): number { return 0; }
+  isPhase1SecurityReady(): boolean { return false; }
   async getSessionProfileId(): Promise<string | null> { return this.loadSessionUserId(); }
   async authenticateStudent(): Promise<string> { throw new Error('Local demo ใช้การตรวจ PIN ในหน้าแอป'); }
   async authenticateStaff(): Promise<string> { throw new Error('Local demo ใช้การเลือกบัญชีตัวอย่าง'); }
@@ -304,6 +306,7 @@ class ExcelFileAdapter implements DataRepository {
     await this.queueExcelSave(db);
   }
   getServerClockOffsetMs(): number { return 0; }
+  isPhase1SecurityReady(): boolean { return false; }
   async getSessionProfileId(): Promise<string | null> { return this.loadSessionUserId(); }
   async authenticateStudent(): Promise<string> { throw new Error('โหมด Excel ใช้การตรวจ PIN ในหน้าแอป'); }
   async authenticateStaff(): Promise<string> { throw new Error('โหมด Excel ใช้การเลือกบัญชีตัวอย่าง'); }
@@ -372,6 +375,7 @@ class SupabaseAdapter implements DataRepository {
   loadDatabaseAsync(): Promise<AppDatabase> { return this.remote.loadDatabase(); }
   saveDatabaseAsync(db: AppDatabase, role: 'teacher' | 'admin' = 'admin'): Promise<void> { return this.remote.saveDatabase(db, role); }
   getServerClockOffsetMs(): number { return this.remote.getServerClockOffsetMs(); }
+  isPhase1SecurityReady(): boolean { return this.remote.isPhase1SecurityReady(); }
   getSessionProfileId(): Promise<string | null> { return this.remote.getSessionProfileId(); }
   authenticateStudent(schoolCode: string, classroomId: string, studentCode: string, pin: string): Promise<string> { return this.remote.authenticateStudent(schoolCode, classroomId, studentCode, pin); }
   authenticateStaff(email: string, password: string, role: 'teacher' | 'admin'): Promise<string> { return this.remote.authenticateStaff(email, password, role); }
