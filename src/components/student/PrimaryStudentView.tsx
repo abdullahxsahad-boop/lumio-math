@@ -132,7 +132,8 @@ export const PrimaryStudentView: React.FC<StudentExperienceProps> = ({
   const flyInFullMode = !reducedMotion && !isLowPowerDevice() && !seenToday;
   const [showFlyIn, setShowFlyIn] = useState<boolean>(() => {
     const params = new URLSearchParams(window.location.search);
-    return !params.get('lesson') && !inProgressAttempt;
+    const hasInProgress = db.quizAttempts.some((a) => a.studentId === student.id && a.status === 'in_progress');
+    return !params.get('lesson') && !hasInProgress;
   });
   const [activeTab, setActiveTab] = useState<PrimaryTab>('lessons');
   const [taskBucket, setTaskBucket] = useState<StudentTaskBucket>('todo');
