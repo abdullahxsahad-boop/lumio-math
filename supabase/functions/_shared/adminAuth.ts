@@ -4,7 +4,11 @@ export interface AdminIdentity {
   schoolId: string;
 }
 
-export async function requireAdmin(request: Request): Promise<AdminIdentity | Response> {
+export interface StaffIdentity extends AdminIdentity {
+  role: "admin" | "teacher";
+}
+
+export async function requireStaff(request: Request): Promise<StaffIdentity | Response> {
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -59,15 +63,32 @@ export async function requireAdmin(request: Request): Promise<AdminIdentity | Re
   const profile = Array.isArray(profiles) ? profiles[0] : null;
   if (
     !profile ||
-    profile.role !== "admin" ||
+    (profile.role !== "admin" && profile.role !== "teacher") ||
     typeof profile.id !== "string" ||
     typeof profile.school_id !== "string"
   ) {
-    return new Response(JSON.stringify({ error: "ADMIN_PERMISSION_REQUIRED" }), {
+    return new Response(JSON.stringify({ error: "STAFF_PERMISSION_REQUIRED" }), {
       status: 403,
       headers: { "Content-Type": "application/json" },
     });
   }
 
-  return { profileId: profile.id, authUserId: authUser.id, schoolId: profile.school_id };
+  return {
+    profileId: profile.id,
+    authUserId: authUser.id,
+    schoolId: profile.school_id,
+    role: profile.role,
+  };
+}
+
+export async function requireAdmin(request: Request): Promise<AdminIdentity | Response> {
+  const staff = await requireStaff(request);
+  if (staff instanceof Response) return staff;
+  if (staff.role !== "admin") {
+    return new Response(JSON.stringify({ error: "ADMIN_PERMISSION_REQUIRED" }), {
+      status: 403,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+  return { profileId: staff.profileId, authUserId: staff.authUserId, schoolId: staff.schoolId };
 }

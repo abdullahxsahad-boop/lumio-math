@@ -130,12 +130,12 @@ export async function exportSchoolBackupTables(params: {
     ),
     fetchJson(
       sbFetch,
-      `/rest/v1/lessons?select=id,school_id,academic_year_id,grade_id,grade_label,subject,chapter_number,title,description,estimated_minutes,content_blocks,publish_all_in_grade,created_by_profile_id,status,explanation_policy,show_explanations,created_at,updated_at&school_id=eq.${encodedSchoolId}${yearFilter}`,
+      `/rest/v1/lessons?select=id,school_id,academic_year_id,grade_id,grade_label,subject,chapter_number,title,description,estimated_minutes,content_blocks,publish_all_in_grade,created_by_profile_id,status,explanation_policy,allow_retake,show_explanations,kind,opens_at,duration_days,duration_hours,duration_minutes,due_at,late_policy,time_limit_minutes,created_at,updated_at&school_id=eq.${encodedSchoolId}${yearFilter}`,
       "lessons"
     ),
     fetchJson(
       sbFetch,
-      `/rest/v1/quiz_attempts?select=id,student_id,lesson_id,academic_year_id,status,started_at,submitted_at,current_question_index,draft_answers,score,max_score,percentage,correct_count,wrong_count,unanswered_count${academicYearId ? `&academic_year_id=eq.${encodedYearId}` : ""}`,
+      `/rest/v1/quiz_attempts?select=id,student_id,lesson_id,academic_year_id,status,started_at,submitted_at,current_question_index,draft_answers,score,max_score,percentage,correct_count,wrong_count,unanswered_count,expires_at,is_late,late_by_seconds,submitted_reason${academicYearId ? `&academic_year_id=eq.${encodedYearId}` : ""}`,
       "quiz_attempts"
     ),
     fetchJson(

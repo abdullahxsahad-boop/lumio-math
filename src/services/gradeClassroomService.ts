@@ -24,7 +24,7 @@ const CATEGORY_SHORT_PREFIX: Record<GradeCategory, string> = {
  * Normalize a grade/classroom search string so many typing styles match:
  * "ป6", "ป.6", "ป 6", "ประถมศึกษาปีที่ 6", "ประถม6", "ป.6/1", "ป6ห้อง1" → "ป6"/"ป6/1"
  */
-export function normalizeGradeSearch(value: string): string {
+function normalizeGradeSearch(value: string): string {
   return value
     .toLowerCase()
     .replaceAll('ประถมศึกษาปีที่', 'ป')

@@ -13,6 +13,7 @@ export interface ModalProps {
   size?: ModalSize;
   closeLabel?: string;
   closeOnBackdrop?: boolean;
+  showCloseButton?: boolean;
   className?: string;
 }
 
@@ -33,6 +34,7 @@ export const Modal: React.FC<ModalProps> = ({
   size = 'md',
   closeLabel = 'Close modal',
   closeOnBackdrop = true,
+  showCloseButton = true,
   className = '',
 }) => {
   const titleId = useId();
@@ -42,7 +44,7 @@ export const Modal: React.FC<ModalProps> = ({
     if (!open) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && showCloseButton) {
         onClose();
       }
     };
@@ -55,7 +57,7 @@ export const Modal: React.FC<ModalProps> = ({
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [open, onClose]);
+  }, [open, onClose, showCloseButton]);
 
   if (!open) return null;
 
@@ -77,7 +79,7 @@ export const Modal: React.FC<ModalProps> = ({
       {/* Panel */}
       <div
         className={[
-          'relative z-10 w-full max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-xl',
+          'lumio-modal-in relative z-10 w-full max-h-[90vh] overflow-y-auto lumio-slim-scroll rounded-2xl border border-slate-200 bg-white shadow-xl',
           SIZE_CLASSES[size],
           className,
         ]
@@ -101,18 +103,20 @@ export const Modal: React.FC<ModalProps> = ({
                 </p>
               )}
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={closeLabel}
-              className="inline-flex min-h-[44px] min-w-[44px] -mr-2 -mt-1 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
-            >
-              <X className="h-5 w-5" aria-hidden="true" />
-            </button>
+            {showCloseButton && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label={closeLabel}
+                className="inline-flex min-h-[44px] min-w-[44px] -mr-2 -mt-1 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            )}
           </div>
         )}
 
-        {!title && !description && (
+        {!title && !description && showCloseButton && (
           <button
             type="button"
             onClick={onClose}

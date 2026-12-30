@@ -7,12 +7,16 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  ClipboardCheck,
+  Clock,
   Copy,
   Edit3,
   Eye,
   EyeOff,
   FileQuestion,
   GraduationCap,
+  ImagePlus,
+  KeyRound,
   PlusCircle,
   Search,
   Sparkles,
@@ -20,17 +24,35 @@ import {
   Users,
 } from 'lucide-react';
 import { getTeacherAssignmentForYear } from '../services/gradeClassroomService';
-import { ActionResult } from '../store/useAppStore';
+import {
+  evaluateLessonScheduleForStudent,
+  formatDateTimeThai,
+  formatDurationThai,
+} from '../services/quizSchedule';
+import { ActionResult, LessonScheduleInput } from '../store/useAppStore';
+import {
+  buildScheduleInputFromState,
+  EMPTY_SCHEDULE_STATE,
+  isoToLocalInputValue,
+  ScheduleFormState,
+  TeacherScheduleFields,
+} from './TeacherScheduleFields';
 import {
   AppDatabase,
   Exercise,
   ExplanationPolicy,
   Lesson,
   LessonStatus,
+  PinResetRequestItem,
   QuestionType,
   TeacherRecord,
 } from '../types';
 import { AppShell } from './AppShell';
+import { MathText } from './MathText';
+import { ReportsPanel } from './ReportsPanel';
+import { PinResetRequestsPanel } from './SecurityGates';
+import { TeacherGradingQueue } from './TeacherGradingQueue';
+import { uploadExerciseImage } from '../services/mediaStorageService';
 import {
   AlertBanner,
   Badge,
@@ -48,6 +70,7 @@ interface TeacherViewProps {
   db: AppDatabase;
   teacher: TeacherRecord;
   modeLabel: string;
+  isSupabaseMode: boolean;
   onAddLesson: (params: {
     gradeId: string;
     academicYearId: string;
@@ -62,11 +85,12 @@ interface TeacherViewProps {
     explanationPolicy?: ExplanationPolicy;
     showExplanations: boolean;
     status: LessonStatus;
+    schedule?: LessonScheduleInput;
   }) => ActionResult<Lesson>;
   onUpdateLessonStatus: (lessonId: string, status: LessonStatus) => ActionResult;
   onUpdateLessonExplanationPolicy: (lessonId: string, policy: ExplanationPolicy) => void;
   onUpdateLessonRetakePolicy: (lessonId: string, allowRetake: boolean) => void;
-  onToggleLessonExplanations: (lessonId: string) => void;
+  onUpdateLessonSchedule: (lessonId: string, schedule: LessonScheduleInput) => ActionResult;
   onAddExercise: (
     lessonId: string,
     exercise: Omit<Exercise, 'id' | 'lessonId'>
@@ -77,10 +101,14 @@ interface TeacherViewProps {
     updates: Omit<Exercise, 'id' | 'lessonId'>
   ) => ActionResult<Exercise>;
   onDeleteExercise: (lessonId: string, exerciseId: string) => ActionResult;
+  onListPinResetRequests: () => Promise<PinResetRequestItem[]>;
+  onApprovePinResetRequest: (requestId: string) => Promise<{ temporaryPin: string; expiresAt: string; studentCode: string }>;
+  onRejectPinResetRequest: (requestId: string, note?: string) => Promise<void>;
+  onGradeWrittenAnswer: (attemptId: string, questionId: string, earnedPoints: number, feedback: string) => Promise<void> | void;
   onLogout: () => void;
 }
 
-type TeacherTab = 'scores' | 'lessons' | 'create';
+type TeacherTab = 'scores' | 'lessons' | 'grading' | 'reports' | 'create' | 'pin_requests';
 
 interface QuestionValidationErrors {
   lesson?: string;
@@ -95,14 +123,19 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
   db,
   teacher,
   modeLabel,
+  isSupabaseMode,
   onAddLesson,
   onUpdateLessonStatus,
   onUpdateLessonExplanationPolicy,
   onUpdateLessonRetakePolicy,
-  onToggleLessonExplanations: _onToggleLessonExplanations,
+  onUpdateLessonSchedule,
   onAddExercise,
   onUpdateExercise,
   onDeleteExercise,
+  onListPinResetRequests,
+  onApprovePinResetRequest,
+  onRejectPinResetRequest,
+  onGradeWrittenAnswer,
   onLogout,
 }) => {
   const [tab, setTab] = useState<TeacherTab>('scores');
@@ -148,6 +181,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     assignedClassrooms[0]?.id ?? ''
   );
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedScoreLessonId, setSelectedScoreLessonId] = useState('');
 
   // Create Lesson state (Strictly scoped to assignedGrades & classrooms in that grade)
   const [lesGradeId, setLesGradeId] = useState<string>(assignedGrades[0]?.id ?? '');
@@ -161,6 +195,10 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
   const [lesStatus, setLesStatus] = useState<LessonStatus>('published');
   const [lesExplanationPolicy, setLesExplanationPolicy] =
     useState<ExplanationPolicy>('answer_and_explanation');
+  const [lesSchedule, setLesSchedule] = useState<ScheduleFormState>(EMPTY_SCHEDULE_STATE);
+  const [editingScheduleLessonId, setEditingScheduleLessonId] = useState<string | null>(null);
+  const [editingScheduleState, setEditingScheduleState] =
+    useState<ScheduleFormState>(EMPTY_SCHEDULE_STATE);
 
   const classroomsInSelectedGrade = assignedClassrooms.filter((c) => c.gradeId === lesGradeId);
 
@@ -179,6 +217,11 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
   const [qTolerance, setQTolerance] = useState('0');
   const [qPoints, setQPoints] = useState('10');
   const [qExplain, setQExplain] = useState('');
+  const [qMatchingText, setQMatchingText] = useState('2+3 = 5\n9-4 = 5');
+  const [qRubricHint, setQRubricHint] = useState('');
+  const [qImageUrl, setQImageUrl] = useState<string | undefined>(undefined);
+  const [qImagePath, setQImagePath] = useState<string | undefined>(undefined);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [editingExerciseId, setEditingExerciseId] = useState<string | null>(null);
   const [isSavingExercise, setIsSavingExercise] = useState(false);
   const [showLivePreview, setShowLivePreview] = useState(true);
@@ -204,6 +247,20 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     [qOptions]
   );
 
+  const parsedMatchingPairs = useMemo(
+    () =>
+      qMatchingText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const [left, ...rest] = line.split('=');
+          return { left: (left ?? '').trim(), right: rest.join('=').trim() };
+        })
+        .filter((p) => p.left && p.right),
+    [qMatchingText]
+  );
+
   const questionErrors = useMemo<QuestionValidationErrors>(() => {
     const errs: QuestionValidationErrors = {};
     if (!effectiveTargetLessonId) {
@@ -221,7 +278,11 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       } else if (parsedOptions.length >= 2 && !parsedOptions.includes(qCorrect.trim())) {
         errs.correctAnswer = 'เฉลยต้องตรงกับหนึ่งในตัวเลือกที่ระบุไว้';
       }
-    } else {
+    } else if (qType === 'matching') {
+      if (parsedMatchingPairs.length < 2) {
+        errs.options = 'กรุณาระบุคู่อย่างน้อย 2 คู่ (บรรทัดละ 1 คู่ คั่นด้วยเครื่องหมาย =)';
+      }
+    } else if (qType === 'numeric') {
       if (!qCorrect.trim()) {
         errs.correctAnswer = 'กรุณากรอกคำตอบที่ถูกต้อง (ตัวเลข)';
       } else if (Number.isNaN(Number(qCorrect.trim()))) {
@@ -237,7 +298,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       errs.points = 'คะแนนต้องเป็นตัวเลขอย่างน้อย 1 คะแนน';
     }
     return errs;
-  }, [effectiveTargetLessonId, qText, qType, parsedOptions, qCorrect, qTolerance, qPoints]);
+  }, [effectiveTargetLessonId, qText, qType, parsedOptions, parsedMatchingPairs, qCorrect, qTolerance, qPoints]);
 
   const isQuestionValid = Object.keys(questionErrors).length === 0;
 
@@ -307,6 +368,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       explanationPolicy: lesExplanationPolicy,
       showExplanations: lesExplanationPolicy !== 'hidden',
       status: lesStatus,
+      schedule: buildScheduleInputFromState(lesSchedule),
     });
 
     if (!res.ok) {
@@ -322,6 +384,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     setLesDesc('');
     setLesContent('');
     setTargetClassroomIds([]);
+    setLesSchedule(EMPTY_SCHEDULE_STATE);
     setFeedback({ type: 'ok', text: 'สร้างบทเรียนเรียบร้อยแล้ว! สามารถเพิ่มคำถามต่อได้ทันที' });
     setTab('lessons');
   };
@@ -335,6 +398,10 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     setQTolerance('0');
     setQPoints('10');
     setQExplain('');
+    setQMatchingText('2+3 = 5\n9-4 = 5');
+    setQRubricHint('');
+    setQImageUrl(undefined);
+    setQImagePath(undefined);
     setHasSubmittedQuestion(false);
   };
 
@@ -355,6 +422,14 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     setQTolerance(String(ex.tolerance ?? 0));
     setQPoints(String(ex.points));
     setQExplain(ex.explanation);
+    setQMatchingText(
+      ex.matchingPairs?.length
+        ? ex.matchingPairs.map((p) => `${p.left} = ${p.right}`).join('\n')
+        : '2+3 = 5\n9-4 = 5'
+    );
+    setQRubricHint(ex.rubricHint ?? '');
+    setQImageUrl(ex.imageUrl);
+    setQImagePath(ex.imagePath);
     setTimeout(() => {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }, 50);
@@ -383,8 +458,22 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     const payload: Omit<Exercise, 'id' | 'lessonId'> = {
       type: qType,
       questionText: qText.trim(),
-      options: qType === 'multiple_choice' ? parsedOptions : undefined,
-      correctAnswer: qCorrect.trim(),
+      options:
+        qType === 'multiple_choice'
+          ? parsedOptions
+          : qType === 'matching'
+            ? parsedMatchingPairs.map((p) => p.right)
+            : undefined,
+      matchingPairs: qType === 'matching' ? parsedMatchingPairs : undefined,
+      correctAnswer:
+        qType === 'matching'
+          ? JSON.stringify(parsedMatchingPairs)
+          : qType === 'written'
+            ? qCorrect.trim()
+            : qCorrect.trim(),
+      rubricHint: qType === 'written' ? qRubricHint.trim() || undefined : undefined,
+      imageUrl: qImageUrl,
+      imagePath: qImagePath,
       tolerance: qType === 'numeric' ? Number(qTolerance) || 0 : undefined,
       points: Number(qPoints) || 10,
       explanation: qExplain.trim() || 'ตรวจสอบวิธีทำตามสูตรในบทเรียน',
@@ -430,7 +519,10 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       navItems={[
         { id: 'scores', label: 'ติดตามคะแนนห้องเรียน', icon: <BarChart3 className="w-4 h-4" /> },
         { id: 'lessons', label: 'บทเรียนและข้อสอบ', icon: <BookOpen className="w-4 h-4" /> },
+        { id: 'grading', label: 'ตรวจวิธีทำ', icon: <ClipboardCheck className="w-4 h-4" /> },
+        { id: 'reports', label: 'รายงาน & CSV', icon: <BarChart3 className="w-4 h-4" /> },
         { id: 'create', label: 'สร้างบทเรียนใหม่', icon: <PlusCircle className="w-4 h-4" /> },
+        { id: 'pin_requests', label: 'คำขอรีเซ็ต PIN', icon: <KeyRound className="w-4 h-4" /> },
       ]}
       headerRight={
         teacherYears.length > 0 ? (
@@ -568,22 +660,37 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
 
       {/* Summary Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
-        <Card padding="sm">
-          <div className="text-xs font-medium text-slate-500">ระดับชั้นที่รับผิดชอบ</div>
-          <div className="text-lg font-bold text-slate-900 mt-0.5 truncate">
-            {assignedGradeNames}
+        <Card padding="sm" className="flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0" aria-hidden="true">
+            <GraduationCap className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-slate-500">ระดับชั้นที่รับผิดชอบ</div>
+            <div className="text-base sm:text-lg font-bold text-slate-900 mt-0.5 truncate">
+              {assignedGradeNames}
+            </div>
           </div>
         </Card>
-        <Card padding="sm">
-          <div className="text-xs font-medium text-slate-500">ห้องเรียนที่ดูแล</div>
-          <div className="text-lg font-bold text-slate-900 font-mono mt-0.5">
-            {assignedClassrooms.length} ห้อง
+        <Card padding="sm" className="flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0" aria-hidden="true">
+            <Users className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-slate-500">ห้องเรียนที่ดูแล</div>
+            <div className="text-base sm:text-lg font-bold text-slate-900 font-mono mt-0.5">
+              {assignedClassrooms.length} ห้อง
+            </div>
           </div>
         </Card>
-        <Card padding="sm">
-          <div className="text-xs font-medium text-slate-500">บทเรียน / คำถามในสิทธิ์</div>
-          <div className="text-lg font-bold text-blue-700 font-mono mt-0.5">
-            {scopedLessons.length} บท • {totalExercisesCount} ข้อ
+        <Card padding="sm" className="flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0" aria-hidden="true">
+            <BookOpen className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-slate-500">บทเรียน / คำถามในสิทธิ์</div>
+            <div className="text-base sm:text-lg font-bold text-blue-700 font-mono mt-0.5">
+              {scopedLessons.length} บท • {totalExercisesCount} ข้อ
+            </div>
           </div>
         </Card>
       </div>
@@ -629,8 +736,64 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                   ))
                 )}
               </select>
+              {scopedLessons.length > 0 && (
+                <select
+                  aria-label="ดูสถานะส่งงานรายบท"
+                  value={selectedScoreLessonId}
+                  onChange={(e) => setSelectedScoreLessonId(e.target.value)}
+                  className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  <option value="">ภาพรวมคะแนนทุกบท</option>
+                  {scopedLessons.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.kind === 'quiz' ? '[แบบทดสอบ] ' : ''}
+                      {l.title}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </div>
+
+          {selectedScoreLessonId && (() => {
+            const inspected = scopedLessons.find((l) => l.id === selectedScoreLessonId);
+            if (!inspected) return null;
+            const nowMs = Date.now();
+            let onTime = 0, submittedLate = 0, overdue = 0, pending = 0;
+            for (const stu of students) {
+              const ev = evaluateLessonScheduleForStudent({
+                lesson: inspected,
+                attempts: db.quizAttempts,
+                studentId: stu.id,
+                nowMs,
+              });
+              if (ev.bucket === 'done') {
+                if (ev.isSubmittedLate) submittedLate += 1;
+                else onTime += 1;
+              } else if (ev.bucket === 'late') overdue += 1;
+              else pending += 1;
+            }
+            return (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
+                  <span className="text-emerald-800 font-semibold">ส่งตรงเวลา</span>
+                  <span className="font-mono font-extrabold text-emerald-900">{onTime}</span>
+                </div>
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between">
+                  <span className="text-amber-800 font-semibold">ส่งช้า</span>
+                  <span className="font-mono font-extrabold text-amber-900">{submittedLate}</span>
+                </div>
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between">
+                  <span className="text-rose-800 font-semibold">เลท (ยังไม่ส่ง)</span>
+                  <span className="font-mono font-extrabold text-rose-900">{overdue}</span>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-between">
+                  <span className="text-slate-700 font-semibold">ยังไม่ทำ</span>
+                  <span className="font-mono font-extrabold text-slate-900">{pending}</span>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Mobile Card List */}
           <div className="md:hidden space-y-2.5">
@@ -643,6 +806,17 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
             ) : (
               students.map((stu) => {
                 const doneCount = db.scores.filter((sc) => sc.studentId === stu.id).length;
+                const inspectedLesson = selectedScoreLessonId
+                  ? scopedLessons.find((l) => l.id === selectedScoreLessonId)
+                  : undefined;
+                const inspectedEval = inspectedLesson
+                  ? evaluateLessonScheduleForStudent({
+                      lesson: inspectedLesson,
+                      attempts: db.quizAttempts,
+                      studentId: stu.id,
+                      nowMs: Date.now(),
+                    })
+                  : null;
                 return (
                   <div
                     key={stu.id}
@@ -652,10 +826,34 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-mono text-xs text-slate-500">{stu.studentCode}</span>
                         <Badge
-                          variant={stu.status === 'active' ? 'success' : 'warning'}
+                          variant={
+                            inspectedEval
+                              ? inspectedEval.bucket === 'done'
+                                ? inspectedEval.isSubmittedLate
+                                  ? 'warning'
+                                  : 'success'
+                                : inspectedEval.bucket === 'late'
+                                  ? 'danger'
+                                  : 'neutral'
+                              : stu.status === 'active'
+                                ? 'success'
+                                : 'warning'
+                          }
                           size="sm"
                         >
-                          {stu.status === 'active' ? 'ใช้งาน' : 'ระงับชั่วคราว'}
+                          {inspectedEval
+                            ? inspectedEval.bucket === 'done'
+                              ? inspectedEval.isSubmittedLate
+                                ? 'ส่งช้า'
+                                : 'ส่งตรงเวลา'
+                              : inspectedEval.bucket === 'late'
+                                ? 'เลท'
+                                : inspectedEval.isInProgress
+                                  ? 'กำลังทำ'
+                                  : 'ยังไม่ทำ'
+                            : stu.status === 'active'
+                              ? 'ใช้งาน'
+                              : 'ระงับชั่วคราว'}
                         </Badge>
                       </div>
                       <p className="font-semibold text-slate-900 truncate mt-1">
@@ -664,9 +862,15 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                       <p className="text-xs text-slate-500 mt-0.5">ทำแล้ว {doneCount} บทเรียน</p>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="text-[11px] text-slate-500">คะแนนรวม</p>
+                      <p className="text-[11px] text-slate-500">
+                        {inspectedEval ? 'คะแนนบทนี้' : 'คะแนนรวม'}
+                      </p>
                       <p className="text-lg font-extrabold text-blue-700 font-mono">
-                        {stu.totalScore}
+                        {inspectedEval
+                          ? inspectedEval.latestSubmitted
+                            ? `${inspectedEval.latestSubmitted.score}/${inspectedEval.latestSubmitted.maxScore}`
+                            : '-'
+                          : stu.totalScore}
                       </p>
                     </div>
                   </div>
@@ -682,9 +886,11 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                 <tr>
                   <th className="px-4 py-3 rounded-l-xl">รหัส</th>
                   <th className="px-4 py-3">ชื่อ-นามสกุล</th>
-                  <th className="px-4 py-3">สถานะ</th>
+                  <th className="px-4 py-3">{selectedScoreLessonId ? 'สถานะส่งงาน' : 'สถานะ'}</th>
                   <th className="px-4 py-3">บทเรียนที่ทำ</th>
-                  <th className="px-4 py-3 rounded-r-xl text-right">คะแนนรวม</th>
+                  <th className="px-4 py-3 rounded-r-xl text-right">
+                    {selectedScoreLessonId ? 'คะแนนบทนี้' : 'คะแนนรวม'}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -701,6 +907,17 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                 ) : (
                   students.map((stu) => {
                     const doneCount = db.scores.filter((sc) => sc.studentId === stu.id).length;
+                    const inspectedLesson = selectedScoreLessonId
+                      ? scopedLessons.find((l) => l.id === selectedScoreLessonId)
+                      : undefined;
+                    const inspectedEval = inspectedLesson
+                      ? evaluateLessonScheduleForStudent({
+                          lesson: inspectedLesson,
+                          attempts: db.quizAttempts,
+                          studentId: stu.id,
+                          nowMs: Date.now(),
+                        })
+                      : null;
                     return (
                       <tr key={stu.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="px-4 py-3 font-mono text-xs text-slate-500">
@@ -711,15 +928,43 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                         </td>
                         <td className="px-4 py-3 text-xs">
                           <Badge
-                            variant={stu.status === 'active' ? 'success' : 'warning'}
+                            variant={
+                              inspectedEval
+                                ? inspectedEval.bucket === 'done'
+                                  ? inspectedEval.isSubmittedLate
+                                    ? 'warning'
+                                    : 'success'
+                                  : inspectedEval.bucket === 'late'
+                                    ? 'danger'
+                                    : 'neutral'
+                                : stu.status === 'active'
+                                  ? 'success'
+                                  : 'warning'
+                            }
                             size="sm"
                           >
-                            {stu.status === 'active' ? 'ใช้งาน' : 'ระงับชั่วคราว'}
+                            {inspectedEval
+                              ? inspectedEval.bucket === 'done'
+                                ? inspectedEval.isSubmittedLate
+                                  ? 'ส่งช้า'
+                                  : 'ส่งตรงเวลา'
+                                : inspectedEval.bucket === 'late'
+                                  ? 'เลท'
+                                  : inspectedEval.isInProgress
+                                    ? 'กำลังทำ'
+                                    : 'ยังไม่ทำ'
+                              : stu.status === 'active'
+                                ? 'ใช้งาน'
+                                : 'ระงับชั่วคราว'}
                           </Badge>
                         </td>
                         <td className="px-4 py-3 text-slate-600">{doneCount} บท</td>
                         <td className="px-4 py-3 text-right font-bold text-blue-700 font-mono">
-                          {stu.totalScore}
+                          {inspectedEval
+                            ? inspectedEval.latestSubmitted
+                              ? `${inspectedEval.latestSubmitted.score}/${inspectedEval.latestSubmitted.maxScore}`
+                              : '-'
+                            : stu.totalScore}
                         </td>
                       </tr>
                     );
@@ -775,6 +1020,9 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-blue-700">
+                            {les.kind === 'quiz' && (
+                              <Badge variant="primary" size="sm">แบบทดสอบ</Badge>
+                            )}
                             <span>{les.gradeLabel}</span>
                             <span>•</span>
                             <span>บทที่ {les.chapterNumber}</span>
@@ -789,6 +1037,28 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                             <span className="font-medium text-slate-700">{targetLabel}</span> •{' '}
                             {les.exercises.length} ข้อ
                           </div>
+                          {(les.dueAt || les.timeLimitMinutes) && (
+                            <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-600">
+                              {les.dueAt && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-800 font-semibold">
+                                  <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                  กำหนดส่ง: {formatDateTimeThai(les.dueAt)}
+                                  {les.durationDays || les.durationHours || les.durationMinutes
+                                    ? ` (${formatDurationThai({
+                                        days: les.durationDays,
+                                        hours: les.durationHours,
+                                        minutes: les.durationMinutes,
+                                      })})`
+                                    : ''}
+                                </span>
+                              )}
+                              {les.timeLimitMinutes && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-700 font-semibold font-mono">
+                                  จับเวลา {les.timeLimitMinutes} นาที
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
                           <select
@@ -859,6 +1129,25 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                           }}
                         >
                           เพิ่มคำถามในบทนี้
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          leftIcon={<Clock className="w-3.5 h-3.5" />}
+                          onClick={() => {
+                            setEditingScheduleLessonId(les.id);
+                            setEditingScheduleState({
+                              kind: les.kind ?? 'lesson',
+                              opensAtLocal: isoToLocalInputValue(les.opensAt),
+                              days: String(les.durationDays ?? 0),
+                              hours: String(les.durationHours ?? 0),
+                              minutes: String(les.durationMinutes ?? 0),
+                              latePolicy: les.latePolicy ?? 'allow_late',
+                              timeLimitMinutes: les.timeLimitMinutes ? String(les.timeLimitMinutes) : '',
+                            });
+                          }}
+                        >
+                          ตั้งเวลา
                         </Button>
                       </div>
 
@@ -1130,30 +1419,137 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
             <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-3">
               <div className="text-xs font-bold text-slate-800">2. รูปแบบคำตอบ &amp; ตัวเลือก</div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <button
                   type="button"
                   onClick={() => setQType('numeric')}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                  className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors ${
                     qType === 'numeric'
                       ? 'bg-blue-700 text-white border-blue-700'
                       : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
                   }`}
                 >
-                  กรอกตัวเลข (Numeric)
+                  กรอกตัวเลข
                 </button>
                 <button
                   type="button"
                   onClick={() => setQType('multiple_choice')}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                  className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors ${
                     qType === 'multiple_choice'
                       ? 'bg-blue-700 text-white border-blue-700'
                       : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
                   }`}
                 >
-                  ปรนัย (Multiple Choice)
+                  ปรนัย
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQType('matching')}
+                  className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                    qType === 'matching'
+                      ? 'bg-blue-700 text-white border-blue-700'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  จับคู่
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQType('written')}
+                  className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                    qType === 'written'
+                      ? 'bg-blue-700 text-white border-blue-700'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  แสดงวิธีทำ
                 </button>
               </div>
+
+              {/* Optional Image Attachment & KaTeX Hint */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <p className="text-[11px] text-slate-500">
+                  พิมพ์สมการด้วย LaTeX ได้ เช่น <code className="bg-white px-1 rounded border">$x^2 + 1 = 5$</code> หรือ <code className="bg-white px-1 rounded border">$$\frac&#123;1&#125;&#123;2&#125;$$</code>
+                </p>
+                <label className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                  {isUploadingImage ? 'กำลังอัปโหลด...' : qImageUrl ? 'เปลี่ยนรูปประกอบ' : 'แนบรูปโจทย์'}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    className="hidden"
+                    disabled={isUploadingImage || !effectiveTargetLessonId}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file || !effectiveTargetLessonId) return;
+                      setIsUploadingImage(true);
+                      setExerciseFeedback(null);
+                      try {
+                        const uploaded = await uploadExerciseImage({
+                          file,
+                          schoolId: db.school.id,
+                          lessonId: effectiveTargetLessonId,
+                          isSupabaseMode,
+                        });
+                        setQImageUrl(uploaded.imageUrl);
+                        setQImagePath(uploaded.imagePath);
+                      } catch (err) {
+                        setExerciseFeedback({ type: 'err', text: err instanceof Error ? err.message : 'อัปโหลดรูปไม่สำเร็จ' });
+                      } finally {
+                        setIsUploadingImage(false);
+                        e.target.value = '';
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              {qImageUrl && (
+                <div className="flex items-center gap-3 p-2 rounded-xl bg-white border border-slate-200">
+                  <img src={qImageUrl} alt="ตัวอย่างรูปประกอบ" className="h-16 w-16 object-cover rounded-lg border" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQImageUrl(undefined);
+                      setQImagePath(undefined);
+                    }}
+                    className="text-xs font-semibold text-rose-600 hover:underline"
+                  >
+                    ลบรูปประกอบ
+                  </button>
+                </div>
+              )}
+
+              {qType === 'matching' && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-700">
+                    รายการจับคู่ (บรรทัดละ 1 คู่ คั่นฝั่งซ้ายและขวาด้วยเครื่องหมาย =)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={qMatchingText}
+                    onChange={(e) => setQMatchingText(e.target.value)}
+                    placeholder={'2 + 3 = 5\n9 - 4 = 5'}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-mono"
+                  />
+                  {hasSubmittedQuestion && questionErrors.options && (
+                    <p className="text-xs text-rose-600">{questionErrors.options}</p>
+                  )}
+                </div>
+              )}
+
+              {qType === 'written' && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-700">
+                    แนวทางการให้คะแนน (Rubric — แสดงให้นักเรียนเห็นเพื่อเขียนวิธีทำครบ)
+                  </label>
+                  <input
+                    value={qRubricHint}
+                    onChange={(e) => setQRubricHint(e.target.value)}
+                    placeholder="เช่น แสดงวิธีแยกตัวประกอบ 5 คะแนน และคำตอบสุดท้าย 5 คะแนน"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                  />
+                </div>
+              )}
 
               {qType === 'multiple_choice' && (
                 <div className="space-y-2">
@@ -1356,7 +1752,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
 
                   <div className="text-[11px] text-slate-600 bg-slate-50 p-2.5 rounded-lg border border-slate-200/80 whitespace-pre-line">
                     <span className="font-semibold text-slate-700">คำอธิบายเฉลย: </span>
-                    {qExplain.trim() || 'ตรวจสอบวิธีทำตามสูตรในบทเรียน'}
+                    <MathText text={qExplain.trim() || 'ตรวจสอบวิธีทำตามสูตรในบทเรียน'} />
                   </div>
                 </div>
               </div>
@@ -1384,6 +1780,35 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
             </div>
           </form>
         </div>
+      )}
+
+      {tab === 'grading' && (
+        <TeacherGradingQueue
+          db={db}
+          scopedLessons={scopedLessons}
+          allowedClassroomIds={yearAssignment.assignedClassroomIds}
+          onGradeWrittenAnswer={onGradeWrittenAnswer}
+        />
+      )}
+
+      {tab === 'reports' && (
+        <ReportsPanel
+          db={db}
+          lessons={scopedLessons}
+          students={db.students.filter((s) =>
+            yearAssignment.assignedClassroomIds.includes(s.classroomId)
+          )}
+          scopeLabel={`ปี ${activeYear?.yearLabel ?? '-'}`}
+        />
+      )}
+
+      {tab === 'pin_requests' && (
+        <PinResetRequestsPanel
+          isSupabaseMode={isSupabaseMode}
+          onListRequests={onListPinResetRequests}
+          onApprove={onApprovePinResetRequest}
+          onReject={onRejectPinResetRequest}
+        />
       )}
 
       {tab === 'create' && (
@@ -1529,6 +1954,8 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                   </div>
                 </div>
 
+                <TeacherScheduleFields value={lesSchedule} onChange={setLesSchedule} />
+
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <select
                     aria-label="นโยบายการเปิดเผยเฉลย"
@@ -1559,6 +1986,52 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
           </form>
         </Card>
       )}
+
+      <Modal
+        open={Boolean(editingScheduleLessonId)}
+        onClose={() => setEditingScheduleLessonId(null)}
+        title="ตั้งค่าประเภท & ระยะเวลาส่งงาน"
+        description={
+          editingScheduleLessonId
+            ? db.lessons.find((l) => l.id === editingScheduleLessonId)?.title
+            : undefined
+        }
+        size="lg"
+        footer={
+          <div className="flex gap-2 w-full">
+            <Button
+              type="button"
+              variant="outline"
+              fullWidth
+              onClick={() => setEditingScheduleLessonId(null)}
+            >
+              ยกเลิก
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              fullWidth
+              onClick={() => {
+                if (!editingScheduleLessonId) return;
+                const res = onUpdateLessonSchedule(
+                  editingScheduleLessonId,
+                  buildScheduleInputFromState(editingScheduleState)
+                );
+                if (!res.ok) {
+                  setFeedback({ type: 'err', text: res.error ?? 'บันทึกกำหนดเวลาไม่สำเร็จ' });
+                } else {
+                  setFeedback({ type: 'ok', text: 'อัปเดตกำหนดเวลาเรียบร้อยแล้ว!' });
+                }
+                setEditingScheduleLessonId(null);
+              }}
+            >
+              บันทึกกำหนดเวลา
+            </Button>
+          </div>
+        }
+      >
+        <TeacherScheduleFields value={editingScheduleState} onChange={setEditingScheduleState} />
+      </Modal>
 
       <Modal
         open={Boolean(pendingDeleteExercise)}

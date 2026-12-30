@@ -19,8 +19,11 @@ import {
   ExplanationPolicy,
   GradeCategory,
   GradeLevel,
+  LatePolicy,
   Lesson,
+  LessonKind,
   LessonStatus,
+  PinResetRequestItem,
   QuizAttempt,
   StudentAnswerRecord,
   StudentRecord,
@@ -28,12 +31,24 @@ import {
   UserProfile,
 } from '../types';
 import { evaluateAnswer } from '../utils/mathChecker';
+import { getMissingStandardGrades } from '../services/csvImportService';
 import { hashPin } from '../utils/pinHash';
 
 export interface ActionResult<T = undefined> {
   ok: boolean;
   error?: string;
   data?: T;
+}
+
+export interface LessonScheduleInput {
+  kind?: LessonKind;
+  opensAt?: string;
+  durationDays?: number;
+  durationHours?: number;
+  durationMinutes?: number;
+  dueAt?: string;
+  latePolicy?: LatePolicy;
+  timeLimitMinutes?: number;
 }
 
 export interface ClassroomActionResult extends ActionResult<Classroom> {
@@ -58,15 +73,19 @@ export function sanitizeSingleAdminUsers(users: UserProfile[], schoolId: string)
   });
 }
 
-export function isAuthoritativeAdminUser(
-  user: UserProfile | null,
-  users: UserProfile[],
-  schoolId: string
-): boolean {
-  if (!user || user.role !== 'admin' || user.schoolId !== schoolId) return false;
-  const primaryAdmin = getAuthoritativeAdminProfile(users, schoolId);
-  return primaryAdmin !== null && user.id === primaryAdmin.id;
-}
+const EMPTY_SUPABASE_BOOTSTRAP_DB: AppDatabase = {
+  school: { id: '', name: '', code: '' },
+  academicYears: [],
+  grades: [],
+  classrooms: [],
+  users: [],
+  students: [],
+  studentEnrollments: [],
+  teachers: [],
+  lessons: [],
+  quizAttempts: [],
+  scores: [],
+};
 
 export function useAppStore() {
   const repository = useMemo(() => createDataRepository(), []);
@@ -75,6 +94,7 @@ export function useAppStore() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const authEpochRef = useRef(0);
   const [db, setDb] = useState<AppDatabase>(() => {
+    if (repository.mode === 'supabase') return EMPTY_SUPABASE_BOOTSTRAP_DB;
     const loaded = repository.loadDatabase();
     return {
       ...loaded,
@@ -87,6 +107,7 @@ export function useAppStore() {
     repository.mode !== 'supabase' ? repository.loadSessionUserId() : null
   );
   const [selectedAcademicYearId, setSelectedAcademicYearId] = useState<string>(() => {
+    if (repository.mode === 'supabase') return '';
     const initialDb = repository.loadDatabase();
     const saved = repository.loadSelectedAcademicYearId();
     if (saved && initialDb.academicYears.some((y) => y.id === saved)) {
@@ -226,8 +247,7 @@ export function useAppStore() {
       throw new Error('กรุณาตั้งรหัส PIN อย่างน้อย 4 หลัก');
     }
 
-    const nowId = crypto.randomUUID();
-    const profileId = nowId;
+    const profileId = crypto.randomUUID();
     const fullName = `${params.firstName.trim()} ${params.lastName.trim()}`.trim();
 
     const newProfile: UserProfile = {
@@ -342,7 +362,24 @@ export function useAppStore() {
     );
     if (existingActive) return { ok: true, data: existingActive };
 
+    const nowMs = Date.now() + repository.getServerClockOffsetMs();
+    if (lesson.opensAt && Number.isFinite(Date.parse(lesson.opensAt)) && nowMs < Date.parse(lesson.opensAt)) {
+      return { ok: false, error: 'แบบทดสอบนี้ยังไม่ถึงเวลาเปิดให้ทำ' };
+    }
+    if (
+      lesson.dueAt &&
+      lesson.latePolicy === 'block_after_due' &&
+      Number.isFinite(Date.parse(lesson.dueAt)) &&
+      nowMs > Date.parse(lesson.dueAt)
+    ) {
+      return { ok: false, error: 'เลยกำหนดส่งแล้ว และแบบทดสอบนี้ปิดรับคำตอบ' };
+    }
+
     const maxScore = lesson.exercises.reduce((s, e) => s + e.points, 0);
+    const expiresAt =
+      lesson.timeLimitMinutes && lesson.timeLimitMinutes > 0
+        ? new Date(nowMs + lesson.timeLimitMinutes * 60_000).toISOString()
+        : undefined;
 
     const newAttempt: QuizAttempt = {
       id: crypto.randomUUID(),
@@ -350,7 +387,11 @@ export function useAppStore() {
       lessonId,
       academicYearId: lesson.academicYearId,
       status: 'in_progress',
-      startedAt: new Date().toISOString(),
+      startedAt: new Date(nowMs).toISOString(),
+      expiresAt,
+      isLate: false,
+      lateBySeconds: 0,
+      submittedReason: 'manual',
       currentQuestionIndex: 0,
       draftAnswers: {},
       score: 0,
@@ -412,7 +453,7 @@ export function useAppStore() {
 
   const submitQuizAttempt = (attemptId: string): QuizAttempt | null | Promise<QuizAttempt | null> => {
     if (repository.mode === 'supabase') {
-      const target = db.quizAttempts.find((attempt) => attempt.id === attemptId);
+      const target = dbRef.current.quizAttempts.find((attempt) => attempt.id === attemptId);
       if (!target) return Promise.resolve(null);
       return repository.submitQuizAttempt(attemptId, target.draftAnswers).then(async (attempt) => {
         const loaded = await repository.loadDatabaseAsync();
@@ -420,7 +461,7 @@ export function useAppStore() {
         return attempt;
       });
     }
-    const targetAttempt = db.quizAttempts.find((a) => a.id === attemptId);
+    const targetAttempt = dbRef.current.quizAttempts.find((a) => a.id === attemptId);
     if (!targetAttempt) return null;
     if (targetAttempt.status === 'submitted') return targetAttempt;
 
@@ -435,6 +476,7 @@ export function useAppStore() {
     let correctCount = 0;
     let wrongCount = 0;
     let unansweredCount = 0;
+    let pendingReviewCount = 0;
 
     const gradedAnswers: StudentAnswerRecord[] = lesson.exercises.map((ex) => {
       maxScore += ex.points;
@@ -447,10 +489,13 @@ export function useAppStore() {
           normalizedAnswer: '',
           isCorrect: false,
           earnedPoints: 0,
+          gradingStatus: 'auto_graded',
         };
       }
       const res = evaluateAnswer(ex, raw);
-      if (res.isCorrect) {
+      if (res.gradingStatus === 'pending_review') {
+        pendingReviewCount += 1;
+      } else if (res.isCorrect) {
         score += res.earnedPoints;
         correctCount += 1;
       } else {
@@ -462,16 +507,26 @@ export function useAppStore() {
         normalizedAnswer: res.normalizedInput,
         isCorrect: res.isCorrect,
         earnedPoints: res.earnedPoints,
+        gradingStatus: res.gradingStatus,
       };
     });
 
     const percentage = maxScore > 0 ? Math.round((score / maxScore) * 100) : 0;
-    const submittedAt = new Date().toISOString();
+    const submittedMs = Date.now() + repository.getServerClockOffsetMs();
+    const submittedAt = new Date(submittedMs).toISOString();
+    const dueMs = lesson.dueAt ? Date.parse(lesson.dueAt) : NaN;
+    const isLate = Number.isFinite(dueMs) && submittedMs > dueMs;
+    const lateBySeconds = isLate ? Math.max(0, Math.floor((submittedMs - dueMs) / 1000)) : 0;
+    const expMs = targetAttempt.expiresAt ? Date.parse(targetAttempt.expiresAt) : NaN;
+    const submittedReason = Number.isFinite(expMs) && submittedMs >= expMs ? 'time_expired' : 'manual';
 
     const completedAttempt: QuizAttempt = {
       ...targetAttempt,
       status: 'submitted',
       submittedAt,
+      isLate,
+      lateBySeconds,
+      submittedReason,
       gradedAnswers,
       score,
       maxScore,
@@ -479,6 +534,7 @@ export function useAppStore() {
       correctCount,
       wrongCount,
       unansweredCount,
+      pendingReviewCount,
     };
 
     setDb((prev) => {
@@ -549,6 +605,7 @@ export function useAppStore() {
     explanationPolicy?: ExplanationPolicy;
     showExplanations: boolean;
     status: LessonStatus;
+    schedule?: LessonScheduleInput;
   }): ActionResult<Lesson> => {
     if (!currentUser) return { ok: false, error: 'กรุณาเข้าสู่ระบบ' };
     if (!isAuthorizedAdmin && currentUser.role !== 'teacher') {
@@ -602,6 +659,14 @@ export function useAppStore() {
         params.explanationPolicy !== undefined
           ? params.explanationPolicy !== 'hidden'
           : params.showExplanations,
+      kind: params.schedule?.kind ?? 'lesson',
+      opensAt: params.schedule?.opensAt,
+      durationDays: params.schedule?.durationDays,
+      durationHours: params.schedule?.durationHours,
+      durationMinutes: params.schedule?.durationMinutes,
+      dueAt: params.schedule?.dueAt,
+      latePolicy: params.schedule?.latePolicy ?? 'allow_late',
+      timeLimitMinutes: params.schedule?.timeLimitMinutes,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -693,11 +758,13 @@ export function useAppStore() {
     }));
   };
 
-  const toggleLessonExplanations = (lessonId: string) => {
-    if (!currentUser) return;
-    if (!isAuthorizedAdmin && currentUser.role !== 'teacher') return;
+  const updateLessonSchedule = (lessonId: string, schedule: LessonScheduleInput): ActionResult => {
+    if (!currentUser) return { ok: false, error: 'กรุณาเข้าสู่ระบบ' };
+    if (!isAuthorizedAdmin && currentUser.role !== 'teacher') {
+      return { ok: false, error: 'ไม่มีสิทธิ์แก้ไขกำหนดเวลาบทเรียน' };
+    }
     const lesson = db.lessons.find((l) => l.id === lessonId);
-    if (!lesson) return;
+    if (!lesson) return { ok: false, error: 'ไม่พบบทเรียนหรือแบบทดสอบ' };
     if (
       currentUser.role === 'teacher' &&
       (!currentTeacher ||
@@ -705,21 +772,28 @@ export function useAppStore() {
           lesson.gradeId
         ))
     ) {
-      return;
+      return { ok: false, error: 'ไม่มีสิทธิ์แก้ไขบทเรียนนอกระดับชั้นที่ได้รับมอบหมาย' };
     }
     setDb((prev) => ({
       ...prev,
-      lessons: prev.lessons.map((l) => {
-        if (l.id !== lessonId) return l;
-        const nextShow = !l.showExplanations;
-        return {
-          ...l,
-          showExplanations: nextShow,
-          explanationPolicy: nextShow ? 'answer_and_explanation' : 'hidden',
-          updatedAt: new Date().toISOString(),
-        };
-      }),
+      lessons: prev.lessons.map((l) =>
+        l.id === lessonId
+          ? {
+              ...l,
+              kind: schedule.kind ?? l.kind ?? 'lesson',
+              opensAt: schedule.opensAt,
+              durationDays: schedule.durationDays,
+              durationHours: schedule.durationHours,
+              durationMinutes: schedule.durationMinutes,
+              dueAt: schedule.dueAt,
+              latePolicy: schedule.latePolicy ?? l.latePolicy ?? 'allow_late',
+              timeLimitMinutes: schedule.timeLimitMinutes,
+              updatedAt: new Date().toISOString(),
+            }
+          : l
+      ),
     }));
+    return { ok: true };
   };
 
   const addExerciseToLesson = (
@@ -1175,8 +1249,7 @@ export function useAppStore() {
           validGrades.includes(c.gradeId)
       )
     );
-    const nowId = crypto.randomUUID();
-    const profileId = nowId;
+    const profileId = crypto.randomUUID();
     setDb((prev) => ({
       ...prev,
       users: [
@@ -1296,20 +1369,93 @@ export function useAppStore() {
     // Local/demo modes have no teacher passwords; nothing else to persist.
   };
 
-  const resetStudentPin = async (studentId: string, newPin: string): Promise<void> => {
+  const resetStudentPin = async (
+    studentId: string,
+    newPin?: string
+  ): Promise<{ temporaryPin?: string; expiresAt?: string }> => {
     if (!isAuthorizedAdmin) throw new Error('เฉพาะผู้ดูแลระบบเท่านั้นที่ตั้ง PIN นักเรียนใหม่ได้');
-    if (!/^\d{4,6}$/.test(newPin)) throw new Error('PIN ใหม่ต้องเป็นตัวเลข 4–6 หลัก');
+    if (newPin && !/^\d{4,6}$/.test(newPin)) throw new Error('PIN ใหม่ต้องเป็นตัวเลข 4–6 หลัก');
     if (!db.students.some((s) => s.id === studentId)) throw new Error('ไม่พบบัญชีนักเรียนนี้แล้ว');
     if (repository.mode === 'supabase') {
-      await repository.resetStudentPin(studentId, newPin);
+      const result = await repository.resetStudentPin(studentId, newPin);
+      const loaded = await repository.loadDatabaseAsync();
+      setDb({ ...loaded, users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id) });
+      return result;
+    }
+    const tempPin = newPin ?? String(Math.floor(100000 + Math.random() * 900000));
+    const pinHash = hashPin(tempPin);
+    const expiresAt = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+    setDb((prev) => ({
+      ...prev,
+      students: prev.students.map((s) =>
+        s.id === studentId ? { ...s, pinHash, mustChangePin: true, tempPinExpiresAt: expiresAt } : s
+      ),
+    }));
+    return { temporaryPin: tempPin, expiresAt };
+  };
+
+  const requestStudentPinReset = async (classroomId: string, studentCode: string): Promise<string> => {
+    return repository.requestPinReset(db.school.code, classroomId, studentCode);
+  };
+
+  const changeOwnStudentPin = async (currentPin: string, newPin: string): Promise<void> => {
+    if (!currentStudent) throw new Error('ไม่พบบัญชีนักเรียน');
+    if (!/^\d{4,6}$/.test(newPin)) throw new Error('PIN ใหม่ต้องเป็นตัวเลข 4–6 หลัก');
+    if (currentPin.trim() === newPin.trim()) throw new Error('กรุณาตั้ง PIN ใหม่ที่แตกต่างจาก PIN ชั่วคราวเดิม');
+    if (repository.mode === 'supabase') {
+      await repository.changeOwnPin(currentPin, newPin);
       const loaded = await repository.loadDatabaseAsync();
       setDb({ ...loaded, users: sanitizeSingleAdminUsers(loaded.users, loaded.school.id) });
       return;
     }
-    const pinHash = hashPin(newPin);
+    if (hashPin(currentPin) !== currentStudent.pinHash) {
+      throw new Error('PIN ปัจจุบันหรือ PIN ชั่วคราวไม่ถูกต้อง');
+    }
+    const nowIso = new Date().toISOString();
     setDb((prev) => ({
       ...prev,
-      students: prev.students.map((s) => (s.id === studentId ? { ...s, pinHash } : s)),
+      students: prev.students.map((s) =>
+        s.id === currentStudent.id
+          ? { ...s, pinHash: hashPin(newPin), mustChangePin: false, tempPinExpiresAt: undefined, pinChangedAt: nowIso }
+          : s
+      ),
+    }));
+  };
+
+  const listPinResetRequests = async (): Promise<PinResetRequestItem[]> => {
+    if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'teacher')) return [];
+    return repository.listPinResetRequests();
+  };
+
+  const approvePinResetRequest = async (
+    requestId: string
+  ): Promise<{ temporaryPin: string; expiresAt: string; studentCode: string }> => {
+    if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'teacher')) {
+      throw new Error('เฉพาะครูประจำห้องหรือผู้ดูแลระบบเท่านั้น');
+    }
+    return repository.approvePinResetRequest(requestId);
+  };
+
+  const rejectPinResetRequest = async (requestId: string, note?: string): Promise<void> => {
+    if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'teacher')) {
+      throw new Error('เฉพาะครูประจำห้องหรือผู้ดูแลระบบเท่านั้น');
+    }
+    await repository.rejectPinResetRequest(requestId, note);
+  };
+
+  const acceptPdpaNotice = async (version = '1.0'): Promise<void> => {
+    if (!currentUser) return;
+    const consentedAt =
+      repository.mode === 'supabase'
+        ? await repository.acceptPdpaNotice(version)
+        : new Date().toISOString();
+    setDb((prev) => ({
+      ...prev,
+      users: prev.users.map((u) =>
+        u.id === currentUser.id
+          ? { ...u, pdpaConsentedAt: consentedAt, pdpaPolicyVersion: version }
+          : u
+      ),
     }));
   };
 
@@ -1410,6 +1556,176 @@ export function useAppStore() {
     return { ok: true };
   };
 
+  const gradeWrittenAnswer = async (
+    attemptId: string,
+    questionId: string,
+    earnedPoints: number,
+    feedback: string
+  ): Promise<void> => {
+    if (repository.mode === 'supabase') {
+      await repository.gradeWrittenAnswer(attemptId, questionId, earnedPoints, feedback);
+      const refreshed = await repository.loadDatabaseAsync();
+      setDb(refreshed);
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    setDb((prev) => {
+      const target = prev.quizAttempts.find((a) => a.id === attemptId);
+      if (!target) return prev;
+      const lesson = prev.lessons.find((l) => l.id === target.lessonId);
+      const ex = lesson?.exercises.find((e) => e.id === questionId);
+      if (!lesson || !ex) return prev;
+
+      const clampedPts = Math.max(0, Math.min(ex.points, Math.round(earnedPoints)));
+      const updatedAnswers: StudentAnswerRecord[] = (target.gradedAnswers ?? []).map((ans) =>
+        ans.questionId === questionId
+          ? {
+              ...ans,
+              earnedPoints: clampedPts,
+              isCorrect: clampedPts >= ex.points,
+              gradingStatus: 'teacher_graded',
+              teacherFeedback: feedback,
+              gradedAt: nowIso,
+              gradedByProfileId: currentUser?.id ?? null,
+            }
+          : ans
+      );
+
+      const newScore = updatedAnswers.reduce((s, a) => s + a.earnedPoints, 0);
+      const pendingReviewCount = updatedAnswers.filter((a) => a.gradingStatus === 'pending_review').length;
+      const correctCount = updatedAnswers.filter((a) => a.gradingStatus !== 'pending_review' && a.isCorrect).length;
+      const wrongCount = updatedAnswers.filter(
+        (a) => a.gradingStatus !== 'pending_review' && !a.isCorrect && a.rawAnswer.trim() !== ''
+      ).length;
+      const percentage = target.maxScore > 0 ? Math.round((newScore * 100) / target.maxScore) : 0;
+
+      const updatedAttempt: QuizAttempt = {
+        ...target,
+        gradedAnswers: updatedAnswers,
+        score: newScore,
+        percentage,
+        correctCount,
+        wrongCount,
+        pendingReviewCount,
+      };
+      const updatedAttempts = prev.quizAttempts.map((a) => (a.id === attemptId ? updatedAttempt : a));
+
+      const bestForLesson = Math.max(
+        0,
+        ...updatedAttempts
+          .filter((a) => a.studentId === target.studentId && a.lessonId === target.lessonId && a.status === 'submitted')
+          .map((a) => a.score)
+      );
+      const updatedScores = prev.scores.map((sc) =>
+        sc.studentId === target.studentId && sc.lessonId === target.lessonId
+          ? { ...sc, bestScore: bestForLesson }
+          : sc
+      );
+      const newTotalScore = updatedScores
+        .filter((sc) => sc.studentId === target.studentId && sc.academicYearId === target.academicYearId)
+        .reduce((sum, sc) => sum + sc.bestScore, 0);
+
+      return {
+        ...prev,
+        quizAttempts: updatedAttempts,
+        scores: updatedScores,
+        students: prev.students.map((stu) =>
+          stu.id === target.studentId ? { ...stu, totalScore: newTotalScore } : stu
+        ),
+      };
+    });
+  };
+
+  const addMissingStandardGrades = (academicYearId: string): { added: number } => {
+    let added = 0;
+    setDb((prev) => {
+      const missing = getMissingStandardGrades(prev.grades, academicYearId);
+      if (missing.length === 0) return prev;
+      added = missing.length;
+      const newGrades = missing.map((preset) => ({
+        id: crypto.randomUUID(),
+        schoolId: prev.school.id,
+        academicYearId,
+        name: preset.name,
+        category: preset.category,
+        orderIndex: preset.orderIndex,
+        isActive: true,
+      }));
+      return { ...prev, grades: [...prev.grades, ...newGrades] };
+    });
+    return { added };
+  };
+
+  const importStudentsBatchLocal = (
+    rows: Array<{
+      classroomId: string;
+      studentCode: string;
+      firstName: string;
+      lastName: string;
+      nickname?: string;
+      pin: string;
+    }>
+  ): { imported: number; skipped: number } => {
+    let imported = 0;
+    let skipped = 0;
+    setDb((prev) => {
+      const existingCodes = new Set(prev.students.map((s) => s.studentCode.trim().toLowerCase()));
+      const newUsers = [...prev.users];
+      const newStudents = [...prev.students];
+      const newEnrollments = [...prev.studentEnrollments];
+      const nowIso = new Date().toISOString();
+
+      for (const row of rows) {
+        const codeKey = row.studentCode.trim().toLowerCase();
+        const room = prev.classrooms.find((c) => c.id === row.classroomId);
+        if (!room || existingCodes.has(codeKey)) {
+          skipped += 1;
+          continue;
+        }
+        existingCodes.add(codeKey);
+        const profileId = crypto.randomUUID();
+        const studentId = crypto.randomUUID();
+        newUsers.push({
+          id: profileId,
+          schoolId: prev.school.id,
+          role: 'student',
+          fullName: `${row.firstName.trim()} ${row.lastName.trim()}`.trim(),
+        });
+        newStudents.push({
+          id: studentId,
+          profileId,
+          schoolId: prev.school.id,
+          academicYearId: room.academicYearId,
+          gradeId: room.gradeId,
+          classroomId: room.id,
+          studentCode: row.studentCode.trim(),
+          firstName: row.firstName.trim(),
+          lastName: row.lastName.trim(),
+          nickname: row.nickname?.trim() || undefined,
+          status: 'active',
+          pinHash: hashPin(row.pin),
+          totalScore: 0,
+          mustChangePin: true,
+        });
+        newEnrollments.push({
+          id: crypto.randomUUID(),
+          studentId,
+          schoolId: prev.school.id,
+          academicYearId: room.academicYearId,
+          gradeId: room.gradeId,
+          classroomId: room.id,
+          status: 'active',
+          enrolledAt: nowIso,
+        });
+        imported += 1;
+      }
+
+      return { ...prev, users: newUsers, students: newStudents, studentEnrollments: newEnrollments };
+    });
+    return { imported, skipped };
+  };
+
   const resetDemoData = () => {
     if (repository.mode === 'supabase') return;
     if (!isAuthorizedAdmin) return;
@@ -1423,6 +1739,7 @@ export function useAppStore() {
   return {
     repositoryMode: repository.mode,
     repositoryModeLabel: repository.modeLabel,
+    serverClockOffsetMs: repository.getServerClockOffsetMs(),
     isRepositoryReady,
     repositoryError,
     saveError,
@@ -1446,7 +1763,7 @@ export function useAppStore() {
     updateLessonStatus,
     updateLessonExplanationPolicy,
     updateLessonRetakePolicy,
-    toggleLessonExplanations,
+    updateLessonSchedule,
     addExerciseToLesson,
     updateExerciseInLesson,
     deleteExerciseFromLesson,
@@ -1470,6 +1787,15 @@ export function useAppStore() {
     deleteStudent,
     resetTeacherPassword,
     resetStudentPin,
+    requestStudentPinReset,
+    changeOwnStudentPin,
+    listPinResetRequests,
+    approvePinResetRequest,
+    rejectPinResetRequest,
+    acceptPdpaNotice,
+    gradeWrittenAnswer,
+    addMissingStandardGrades,
+    importStudentsBatchLocal,
     transferOrUpdateStudent,
     applyRestoredDatabase,
     resetDemoData,

@@ -6,7 +6,7 @@ import {
   StudentRecord,
 } from '../types';
 
-export interface ResolvedStudentExperience {
+interface ResolvedStudentExperience {
   educationLevel: EducationLevel;
   learningExperience: LearningExperience;
   gradeName: string;

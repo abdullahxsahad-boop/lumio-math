@@ -1,8 +1,8 @@
 import { SEED_DATABASE } from '../data/seedData';
-import { AppDatabase } from '../types';
+import { AppDatabase, PinResetRequestItem } from '../types';
 import { SupabaseDataRepository } from './supabaseDataRepository';
 
-export interface DataRepository {
+interface DataRepository {
   readonly mode: 'local_demo' | 'local_excel' | 'supabase';
   readonly modeLabel: string;
   loadDatabase(): AppDatabase;
@@ -14,6 +14,7 @@ export interface DataRepository {
   resetToSeed(): AppDatabase;
   loadDatabaseAsync(): Promise<AppDatabase>;
   saveDatabaseAsync(db: AppDatabase, role?: 'teacher' | 'admin'): Promise<void>;
+  getServerClockOffsetMs(): number;
   getSessionProfileId(): Promise<string | null>;
   authenticateStudent(schoolCode: string, classroomId: string, studentCode: string, pin: string): Promise<string>;
   authenticateStaff(email: string, password: string, role: 'teacher' | 'admin'): Promise<string>;
@@ -26,7 +27,14 @@ export interface DataRepository {
   deleteTeacherAccount(teacherId: string): Promise<void>;
   deleteStudentAccount(studentId: string): Promise<void>;
   resetTeacherPassword(teacherId: string, newPassword: string): Promise<void>;
-  resetStudentPin(studentId: string, newPin: string): Promise<void>;
+  resetStudentPin(studentId: string, newPin?: string): Promise<{ temporaryPin?: string; expiresAt?: string }>;
+  requestPinReset(schoolCode: string, classroomId: string, studentCode: string): Promise<string>;
+  changeOwnPin(currentPin: string, newPin: string): Promise<void>;
+  listPinResetRequests(): Promise<PinResetRequestItem[]>;
+  approvePinResetRequest(requestId: string): Promise<{ temporaryPin: string; expiresAt: string; studentCode: string }>;
+  rejectPinResetRequest(requestId: string, note?: string): Promise<void>;
+  acceptPdpaNotice(version?: string): Promise<string>;
+  gradeWrittenAnswer(attemptId: string, questionId: string, earnedPoints: number, feedback: string): Promise<void>;
 }
 
 const STORAGE_KEY = 'lumio_math_db_v3';
@@ -185,6 +193,7 @@ export class LocalStorageAdapter implements DataRepository {
 
   async loadDatabaseAsync(): Promise<AppDatabase> { return this.loadDatabase(); }
   async saveDatabaseAsync(db: AppDatabase): Promise<void> { this.saveDatabase(db); }
+  getServerClockOffsetMs(): number { return 0; }
   async getSessionProfileId(): Promise<string | null> { return this.loadSessionUserId(); }
   async authenticateStudent(): Promise<string> { throw new Error('Local demo ใช้การตรวจ PIN ในหน้าแอป'); }
   async authenticateStaff(): Promise<string> { throw new Error('Local demo ใช้การเลือกบัญชีตัวอย่าง'); }
@@ -197,7 +206,14 @@ export class LocalStorageAdapter implements DataRepository {
   async deleteTeacherAccount(): Promise<void> { throw new Error('Local demo ลบบัญชีผ่าน state ของแอป'); }
   async deleteStudentAccount(): Promise<void> { throw new Error('Local demo ลบบัญชีผ่าน state ของแอป'); }
   async resetTeacherPassword(): Promise<void> { throw new Error('Local demo ไม่ใช้รหัสผ่านครู'); }
-  async resetStudentPin(): Promise<void> { throw new Error('Local demo รีเซ็ต PIN ผ่าน state ของแอป'); }
+  async resetStudentPin(): Promise<{ temporaryPin?: string; expiresAt?: string }> { return {}; }
+  async requestPinReset(): Promise<string> { return 'โหมดทดลอง: ระบบส่งคำขอรีเซ็ต PIN จำลองเรียบร้อยแล้ว'; }
+  async changeOwnPin(): Promise<void> { /* Handled in store state for demo mode. */ }
+  async listPinResetRequests(): Promise<PinResetRequestItem[]> { return []; }
+  async approvePinResetRequest(): Promise<{ temporaryPin: string; expiresAt: string; studentCode: string }> { throw new Error('ใช้โหมด Supabase สำหรับอนุมัติคำขอรีเซ็ต PIN'); }
+  async rejectPinResetRequest(): Promise<void> { /* No-op in local demo */ }
+  async acceptPdpaNotice(): Promise<string> { return new Date().toISOString(); }
+  async gradeWrittenAnswer(): Promise<void> { /* Handled in store state for demo mode. */ }
 }
 
 /**
@@ -207,7 +223,7 @@ export class LocalStorageAdapter implements DataRepository {
  * running, the app still works exactly like LocalStorageAdapter, and the
  * first successful load seeds the Excel file from the cache.
  */
-export class ExcelFileAdapter implements DataRepository {
+class ExcelFileAdapter implements DataRepository {
   readonly mode = 'local_excel' as const;
   readonly modeLabel = import.meta.env.DEV
     ? 'Excel ในเครื่อง (data/lumio.xlsx)'
@@ -287,6 +303,7 @@ export class ExcelFileAdapter implements DataRepository {
     this.fallback.saveDatabase(db);
     await this.queueExcelSave(db);
   }
+  getServerClockOffsetMs(): number { return 0; }
   async getSessionProfileId(): Promise<string | null> { return this.loadSessionUserId(); }
   async authenticateStudent(): Promise<string> { throw new Error('โหมด Excel ใช้การตรวจ PIN ในหน้าแอป'); }
   async authenticateStaff(): Promise<string> { throw new Error('โหมด Excel ใช้การเลือกบัญชีตัวอย่าง'); }
@@ -299,10 +316,17 @@ export class ExcelFileAdapter implements DataRepository {
   async deleteTeacherAccount(): Promise<void> { throw new Error('โหมด Excel ลบบัญชีผ่าน state ของแอป'); }
   async deleteStudentAccount(): Promise<void> { throw new Error('โหมด Excel ลบบัญชีผ่าน state ของแอป'); }
   async resetTeacherPassword(): Promise<void> { throw new Error('โหมด Excel ไม่ใช้รหัสผ่านครู'); }
-  async resetStudentPin(): Promise<void> { throw new Error('โหมด Excel รีเซ็ต PIN ผ่าน state ของแอป'); }
+  async resetStudentPin(): Promise<{ temporaryPin?: string; expiresAt?: string }> { return {}; }
+  async requestPinReset(): Promise<string> { return 'โหมดทดลอง: ระบบส่งคำขอรีเซ็ต PIN จำลองเรียบร้อยแล้ว'; }
+  async changeOwnPin(): Promise<void> { /* Handled in store state for demo mode. */ }
+  async listPinResetRequests(): Promise<PinResetRequestItem[]> { return []; }
+  async approvePinResetRequest(): Promise<{ temporaryPin: string; expiresAt: string; studentCode: string }> { throw new Error('ใช้โหมด Supabase สำหรับอนุมัติคำขอรีเซ็ต PIN'); }
+  async rejectPinResetRequest(): Promise<void> { /* No-op in local demo */ }
+  async acceptPdpaNotice(): Promise<string> { return new Date().toISOString(); }
+  async gradeWrittenAnswer(): Promise<void> { /* Handled in store state for demo mode. */ }
 }
 
-export class SupabaseAdapter implements DataRepository {
+class SupabaseAdapter implements DataRepository {
   readonly mode = 'supabase' as const;
   readonly modeLabel = 'Supabase';
   private fallback = new LocalStorageAdapter();
@@ -347,6 +371,7 @@ export class SupabaseAdapter implements DataRepository {
 
   loadDatabaseAsync(): Promise<AppDatabase> { return this.remote.loadDatabase(); }
   saveDatabaseAsync(db: AppDatabase, role: 'teacher' | 'admin' = 'admin'): Promise<void> { return this.remote.saveDatabase(db, role); }
+  getServerClockOffsetMs(): number { return this.remote.getServerClockOffsetMs(); }
   getSessionProfileId(): Promise<string | null> { return this.remote.getSessionProfileId(); }
   authenticateStudent(schoolCode: string, classroomId: string, studentCode: string, pin: string): Promise<string> { return this.remote.authenticateStudent(schoolCode, classroomId, studentCode, pin); }
   authenticateStaff(email: string, password: string, role: 'teacher' | 'admin'): Promise<string> { return this.remote.authenticateStaff(email, password, role); }
@@ -359,7 +384,14 @@ export class SupabaseAdapter implements DataRepository {
   deleteTeacherAccount(teacherId: string): Promise<void> { return this.remote.deleteTeacherAccount(teacherId); }
   deleteStudentAccount(studentId: string): Promise<void> { return this.remote.deleteStudentAccount(studentId); }
   resetTeacherPassword(teacherId: string, newPassword: string): Promise<void> { return this.remote.resetTeacherPassword(teacherId, newPassword); }
-  resetStudentPin(studentId: string, newPin: string): Promise<void> { return this.remote.resetStudentPin(studentId, newPin); }
+  resetStudentPin(studentId: string, newPin?: string): Promise<{ temporaryPin?: string; expiresAt?: string }> { return this.remote.resetStudentPin(studentId, newPin); }
+  requestPinReset(schoolCode: string, classroomId: string, studentCode: string): Promise<string> { return this.remote.requestPinReset(schoolCode, classroomId, studentCode); }
+  changeOwnPin(currentPin: string, newPin: string): Promise<void> { return this.remote.changeOwnPin(currentPin, newPin); }
+  listPinResetRequests(): Promise<PinResetRequestItem[]> { return this.remote.listPinResetRequests(); }
+  approvePinResetRequest(requestId: string): Promise<{ temporaryPin: string; expiresAt: string; studentCode: string }> { return this.remote.approvePinResetRequest(requestId); }
+  rejectPinResetRequest(requestId: string, note?: string): Promise<void> { return this.remote.rejectPinResetRequest(requestId, note); }
+  acceptPdpaNotice(version = '1.0'): Promise<string> { return this.remote.acceptPdpaNotice(version); }
+  gradeWrittenAnswer(attemptId: string, questionId: string, earnedPoints: number, feedback: string): Promise<void> { return this.remote.gradeWrittenAnswer(attemptId, questionId, earnedPoints, feedback); }
 }
 
 export function createDataRepository(): DataRepository {

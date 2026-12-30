@@ -66,7 +66,7 @@ export function canManageLessonExercises(params: {
   return { allowed: true };
 }
 
-export interface AccessValidationResult {
+interface AccessValidationResult {
   allowed: boolean;
   reason?: string;
 }

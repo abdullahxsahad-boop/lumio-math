@@ -12,6 +12,7 @@ interface StudentViewProps {
   profile: UserProfile;
   modeLabel: string;
   visibleLessons: Lesson[];
+  serverClockOffsetMs?: number;
   onStartOrResumeQuiz: (studentId: string, lessonId: string) => ActionResult<QuizAttempt> | Promise<ActionResult<QuizAttempt>>;
   onUpdateQuizDraft: (
     attemptId: string,

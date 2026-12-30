@@ -20,7 +20,7 @@ export const Card = React.forwardRef<HTMLDivElement, CardProps>(
       <div
         ref={ref}
         className={[
-          'rounded-2xl border border-[var(--lumio-border)] bg-[var(--lumio-surface)] shadow-[var(--lumio-shadow-sm)]',
+          'rounded-2xl border border-slate-200/80 bg-[var(--lumio-surface)] shadow-[var(--lumio-shadow-sm)]',
           interactive
             ? 'transition-shadow duration-150 hover:shadow-[var(--lumio-shadow-md)] hover:border-[var(--lumio-border-strong)]'
             : '',

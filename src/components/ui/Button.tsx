@@ -58,7 +58,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         disabled={isDisabled}
         aria-busy={loading || undefined}
         className={[
-          'inline-flex items-center justify-center font-medium transition-colors duration-150',
+          'inline-flex items-center justify-center font-medium transition-all duration-150 active:scale-[0.985]',
           'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--lumio-primary)]',
           'disabled:opacity-55 disabled:pointer-events-none select-none',
           VARIANT_CLASSES[variant],

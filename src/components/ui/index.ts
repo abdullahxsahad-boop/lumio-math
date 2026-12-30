@@ -28,6 +28,3 @@ export type { EmptyStateProps } from './EmptyState';
 
 export { Modal } from './Modal';
 export type { ModalProps, ModalSize } from './Modal';
-
-export { Skeleton } from './Skeleton';
-export type { SkeletonProps, SkeletonVariant } from './Skeleton';

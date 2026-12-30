@@ -47,7 +47,23 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
+        cleanupOutdatedCaches: true,
+        // Never intercept API, Supabase Auth, REST, Storage signed URLs, or Edge Functions.
+        navigateFallbackDenylist: [/^\/api\//, /^\/rest\//, /^\/auth\//, /^\/functions\//, /^\/storage\//],
+        runtimeCaching: [
+          {
+            // Supabase API / Auth / Edge Functions / Private Storage — STRICTLY NetworkOnly (no PII or answer caching!)
+            urlPattern: ({ url }) =>
+              url.hostname.endsWith('.supabase.co') ||
+              url.pathname.startsWith('/api/') ||
+              url.pathname.startsWith('/rest/v1/') ||
+              url.pathname.startsWith('/auth/v1/') ||
+              url.pathname.startsWith('/functions/v1/') ||
+              url.pathname.startsWith('/storage/v1/'),
+            handler: 'NetworkOnly',
+          },
+        ],
       },
     }),
   ],

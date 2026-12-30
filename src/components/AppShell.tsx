@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { LogOut, Menu, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 
-export interface NavItem {
+interface NavItem {
   id: string;
   label: string;
   icon: React.ReactNode;
@@ -41,17 +41,17 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   const badgeStyle =
     accentColor === 'indigo'
-      ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+      ? 'bg-indigo-500/20 text-indigo-100 border-indigo-400/30'
       : accentColor === 'slate'
-        ? 'bg-slate-100 text-slate-700 border-slate-200'
-        : 'bg-blue-50 text-blue-700 border-blue-200';
+        ? 'bg-white/10 text-slate-200 border-white/15'
+        : 'bg-sky-500/20 text-sky-100 border-sky-400/30';
 
   const activeNavStyle =
     accentColor === 'indigo'
-      ? 'bg-indigo-700 text-white shadow-xs'
-      : accentColor === 'slate'
-        ? 'bg-slate-900 text-white shadow-xs'
-        : 'bg-blue-700 text-white shadow-xs';
+      ? 'bg-gradient-to-r from-indigo-600 to-indigo-500 text-white shadow-[0_8px_18px_rgba(79,70,229,0.28)]'
+      : 'bg-gradient-to-r from-blue-600 to-blue-700 text-white shadow-[0_8px_18px_rgba(37,99,235,0.28)]';
+
+  const userInitial = userName.trim().charAt(0) || 'L';
 
   const bottomNavActiveStyle =
     accentColor === 'indigo'
@@ -81,25 +81,25 @@ export const AppShell: React.FC<AppShellProps> = ({
     <div className="lumio-app-shell min-h-screen bg-[var(--lumio-bg,#F6F7F9)] flex flex-col md:flex-row">
       {/* Collapsible Desktop Sidebar */}
       <aside
-        className={`hidden md:flex md:flex-col md:fixed md:inset-y-0 bg-white border-r border-slate-200/90 z-20 transition-all duration-200 ${
+        className={`lumio-sidebar hidden md:flex md:flex-col md:fixed md:inset-y-0 border-r border-slate-700/30 text-slate-200 z-20 transition-all duration-200 ${
           sidebarCollapsed ? 'md:w-20' : 'md:w-64'
         }`}
       >
         <div
-          className={`py-4 border-b border-slate-100 flex items-center ${
+          className={`py-4 border-b border-white/10 flex items-center ${
             sidebarCollapsed ? 'px-3 justify-center' : 'px-4 justify-between gap-2'
           }`}
         >
           <div className={`flex items-center gap-3 min-w-0 ${sidebarCollapsed ? 'justify-center' : ''}`}>
-            <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-base shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-[linear-gradient(145deg,#2563eb,#0891b2)] text-white flex items-center justify-center font-extrabold text-base shrink-0 shadow-[0_6px_16px_rgba(37,99,235,0.3)]">
               ∑+
             </div>
             {!sidebarCollapsed && (
               <div className="min-w-0">
-                <div className="font-bold text-slate-900 text-base leading-tight truncate">
+                <div className="font-extrabold text-white text-base leading-tight truncate tracking-tight">
                   {brandTitle}
                 </div>
-                <div className="text-[11px] text-slate-500 truncate">{schoolName}</div>
+                <div className="text-[11px] text-slate-400 truncate">{schoolName}</div>
               </div>
             )}
           </div>
@@ -109,7 +109,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               onClick={() => setSidebarCollapsed(true)}
               aria-label="ย่อแถบเมนูด้านข้าง"
               title="ย่อแถบเมนู"
-              className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors shrink-0"
+              className="p-2 rounded-lg text-slate-400 hover:bg-white/10 hover:text-white transition-colors shrink-0"
             >
               <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -123,7 +123,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               onClick={() => setSidebarCollapsed(false)}
               aria-label="ขยายแถบเมนูด้านข้าง"
               title="ขยายแถบเมนู"
-              className="w-11 h-10 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+              className="w-11 h-10 flex items-center justify-center rounded-xl text-slate-400 hover:bg-white/10 hover:text-white transition-colors"
             >
               <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -141,12 +141,12 @@ export const AppShell: React.FC<AppShellProps> = ({
                 aria-current={active ? 'page' : undefined}
                 aria-label={sidebarCollapsed ? item.label : undefined}
                 title={sidebarCollapsed ? item.label : undefined}
-                className={`w-full min-h-[42px] flex items-center rounded-xl text-sm font-medium transition-colors ${
+                className={`w-full min-h-[42px] flex items-center rounded-xl text-sm font-medium transition-all ${
                   sidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3.5 py-2.5'
                 } ${
                   active
                     ? activeNavStyle
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
                 }`}
               >
                 <span className="shrink-0">{item.icon}</span>
@@ -156,11 +156,18 @@ export const AppShell: React.FC<AppShellProps> = ({
           })}
         </nav>
 
-        <div className="p-3 border-t border-slate-100 space-y-2.5">
+        <div className="p-3 border-t border-white/10 space-y-2.5">
           {!sidebarCollapsed && (
-            <div className="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
-              <div className="text-xs font-semibold text-slate-900 truncate">{userName}</div>
-              <div className="text-[11px] text-slate-500 truncate mt-0.5">{userSubtitle}</div>
+            <div className="px-3 py-2.5 rounded-xl bg-white/[0.06] border border-white/10">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-white/10 text-sky-200 flex items-center justify-center text-xs font-bold shrink-0">
+                  {userInitial}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-white truncate">{userName}</div>
+                  <div className="text-[11px] text-slate-400 truncate mt-0.5">{userSubtitle}</div>
+                </div>
+              </div>
               <span
                 className={`inline-block mt-2 text-[10px] font-semibold px-2 py-0.5 rounded-md border ${badgeStyle}`}
               >
@@ -173,7 +180,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             onClick={onLogout}
             aria-label="ออกจากระบบ"
             title={sidebarCollapsed ? 'ออกจากระบบ' : undefined}
-            className={`w-full min-h-[40px] flex items-center justify-center rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors ${
+            className={`w-full min-h-[42px] flex items-center justify-center rounded-xl border border-white/15 text-xs font-semibold text-slate-200 hover:bg-white/10 hover:text-white transition-colors ${
               sidebarCollapsed ? 'px-2 py-2' : 'gap-2 px-3 py-2'
             }`}
           >
@@ -248,7 +255,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <div className="text-xs font-semibold text-slate-900 truncate">{userName}</div>
                 <div className="text-[11px] text-slate-500 truncate mt-0.5">{userSubtitle}</div>
                 <span
-                  className={`inline-block mt-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-md border ${badgeStyle}`}
+                  className="inline-block mt-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-md border bg-blue-50 text-blue-700 border-blue-200"
                 >
                   {modeLabel}
                 </span>
@@ -272,7 +279,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         }`}
       >
         {/* Top Bar */}
-        <header className="sticky top-0 z-10 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-3.5 sm:px-6 py-2.5 sm:py-3">
+        <header className="sticky top-0 z-10 bg-white/90 backdrop-blur-md border-b border-slate-200/80 shadow-[0_6px_20px_rgba(15,35,72,0.03)] px-3.5 sm:px-6 py-2.5 sm:py-3">
           <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               {useMobileDrawer ? (

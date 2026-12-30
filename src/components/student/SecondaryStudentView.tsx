@@ -20,10 +20,99 @@ import {
 } from 'lucide-react';
 import { canStudentAccessLesson } from '../../services/accessControl';
 import { getVisibleExplanationForStudent } from '../../services/experienceResolver';
+import {
+  evaluateLessonScheduleForStudent,
+  LessonScheduleEvaluation,
+  StudentTaskBucket,
+} from '../../services/quizSchedule';
 import { Lesson, QuizAttempt, StudentRecord } from '../../types';
 import { AppShell } from '../AppShell';
 import { AlertBanner, Badge, Button, Card, EmptyState, Modal } from '../ui';
+import { MathText } from '../MathText';
 import { StudentExperienceProps } from './KindergartenStudentView';
+import { Secondary3DCube, StudentPodium3D, useCard3DTilt } from './Math3DVisuals';
+import { ExerciseImageBlock, ExtraQuestionInput } from './QuestionInput';
+import {
+  AttemptCountdownBadge,
+  ScheduleStatusPill,
+  StudentTaskBucketTabs,
+  useSyncedNow,
+} from './QuizScheduleUI';
+
+interface SecondaryTiltCardProps {
+  lesson: Lesson;
+  bestScore?: number;
+  maxScore?: number;
+  totalPoints: number;
+  isInProgress: boolean;
+  evaluation: LessonScheduleEvaluation;
+  onSelect: () => void;
+}
+
+const SecondaryLessonCard: React.FC<SecondaryTiltCardProps> = ({
+  lesson,
+  bestScore,
+  maxScore,
+  totalPoints,
+  isInProgress,
+  evaluation,
+  onSelect,
+}) => {
+  const tilt = useCard3DTilt(4.5);
+  return (
+    <button
+      ref={tilt.ref}
+      type="button"
+      onMouseMove={tilt.onMouseMove}
+      onMouseLeave={tilt.onMouseLeave}
+      onClick={onSelect}
+      className="lumio-tilt-card bg-white rounded-2xl p-5 border border-slate-200/90 shadow-[0_8px_24px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.04)] hover:border-blue-500/80 hover:shadow-[0_18px_36px_rgba(29,78,216,0.11)] text-left flex flex-col justify-between group"
+    >
+      <div className="w-full space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-900 text-white shadow-xs">
+            <span className="font-mono">#{lesson.chapterNumber}</span>
+            <span className="text-slate-300 font-medium">{lesson.gradeLabel}</span>
+          </span>
+          <span className="flex items-center gap-1 text-xs text-slate-500 shrink-0 font-medium">
+            <Clock className="w-3.5 h-3.5" aria-hidden="true" /> {lesson.estimatedMinutes} นาที
+          </span>
+        </div>
+        <h3 className="font-bold text-slate-900 text-base group-hover:text-blue-700 transition">
+          {lesson.title}
+        </h3>
+        <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
+          {lesson.description}
+        </p>
+        <ScheduleStatusPill lesson={lesson} evaluation={evaluation} />
+      </div>
+
+      <div className="w-full mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+        <span className="text-slate-500 font-mono">
+          {lesson.exercises.length} ข้อ • {totalPoints} คะแนน
+        </span>
+        {bestScore !== undefined ? (
+          <Badge variant="success" size="sm">
+            <span className="inline-flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              {bestScore}/{maxScore}
+            </span>
+          </Badge>
+        ) : isInProgress ? (
+          <span className="inline-flex items-center gap-1 font-semibold text-blue-700">
+            <Play className="w-3.5 h-3.5 shrink-0 fill-current" aria-hidden="true" />
+            ทำต่อเลย
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 font-semibold text-blue-700 group-hover:translate-x-0.5 transition">
+            เริ่มเรียน
+            <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          </span>
+        )}
+      </div>
+    </button>
+  );
+};
 
 type StudentTab = 'lessons' | 'leaderboard' | 'profile';
 
@@ -41,12 +130,16 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
   profile,
   modeLabel,
   visibleLessons,
+  serverClockOffsetMs = 0,
   onStartOrResumeQuiz,
   onUpdateQuizDraft,
   onSubmitQuiz,
   onLogout,
 }) => {
+  const nowMs = useSyncedNow(serverClockOffsetMs);
   const [activeTab, setActiveTab] = useState<StudentTab>('lessons');
+  const [taskBucket, setTaskBucket] = useState<StudentTaskBucket>('todo');
+  const [hasPickedBucket, setHasPickedBucket] = useState(false);
   const [selectedSubject, setSelectedSubject] = useState<string>('all');
   const [selectedLessonId, setSelectedLessonId] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -107,12 +200,6 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
       ? visibleLessons
       : visibleLessons.filter((l) => l.subject === selectedSubject);
 
-  const lessonsBySubject = filteredLessons.reduce<Record<string, Lesson[]>>((acc, lesson) => {
-    if (!acc[lesson.subject]) acc[lesson.subject] = [];
-    acc[lesson.subject].push(lesson);
-    return acc;
-  }, {});
-
   const classmates = db.students
     .filter(
       (s) =>
@@ -171,13 +258,20 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
             <Lock className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">ล็อกบทเรียนระหว่างทำข้อสอบ</span>
           </span>
-          <button
-            type="button"
-            onClick={() => setShowLeaveWarning(true)}
-            className="min-h-[44px] text-xs font-semibold text-slate-200 hover:text-white px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 shrink-0 transition"
-          >
-            ออกจากหน้านี้
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <AttemptCountdownBadge
+              attempt={inProgressAttempt}
+              nowMs={nowMs}
+              onExpire={() => void handleConfirmSubmitQuiz()}
+            />
+            <button
+              type="button"
+              onClick={() => setShowLeaveWarning(true)}
+              className="min-h-[44px] text-xs font-semibold text-slate-200 hover:text-white px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 shrink-0 transition"
+            >
+              ออกจากหน้านี้
+            </button>
+          </div>
         </header>
 
         <main className="max-w-2xl mx-auto p-4 sm:p-6 space-y-4">
@@ -239,16 +333,35 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
             <Card className="rounded-2xl space-y-4" padding="md">
               <div className="flex items-center justify-between gap-2">
                 <Badge variant="neutral" size="md">
-                  ข้อที่ {currentIndex + 1} • {currentQ.type === 'numeric' ? 'กรอกตัวเลข' : 'ปรนัย'}
+                  ข้อที่ {currentIndex + 1} •{' '}
+                  {currentQ.type === 'numeric'
+                    ? 'กรอกตัวเลข'
+                    : currentQ.type === 'matching'
+                      ? 'จับคู่คำตอบ'
+                      : currentQ.type === 'written'
+                        ? 'แสดงวิธีทำ (ครูตรวจ)'
+                        : 'ปรนัย'}
                 </Badge>
                 <span className="text-xs font-bold text-blue-700">{currentQ.points} คะแนน</span>
               </div>
 
-              <p className="text-base sm:text-lg font-semibold text-slate-900 leading-relaxed">
-                {currentQ.questionText}
-              </p>
+              <div className="text-base sm:text-lg font-semibold text-slate-900 leading-relaxed">
+                <MathText text={currentQ.questionText} />
+              </div>
+              <ExerciseImageBlock imageUrl={currentQ.imageUrl} />
 
-              {currentQ.type === 'multiple_choice' && currentQ.options ? (
+              {currentQ.type === 'matching' || currentQ.type === 'written' ? (
+                <ExtraQuestionInput
+                  exercise={currentQ}
+                  value={rawAns}
+                  accent="blue"
+                  onChange={(value) =>
+                    onUpdateQuizDraft(inProgressAttempt.id, {
+                      answer: { questionId: currentQ.id, value },
+                    })
+                  }
+                />
+              ) : currentQ.type === 'multiple_choice' && currentQ.options ? (
                 <div className="space-y-2.5">
                   {currentQ.options.map((opt, optIdx) => {
                     const selected = rawAns === opt;
@@ -284,7 +397,7 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
               ) : (
                 <div className="space-y-2.5">
                   <div className="relative">
-                    <Calculator className="w-4 h-4 text-slate-400 absolute left-3.5 top-4" />
+                    <Calculator className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
                       inputMode="decimal"
@@ -371,7 +484,7 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
           size="sm"
           closeLabel="ปิดหน้าต่าง"
         >
-          <div className="p-5 sm:p-6 space-y-4">
+          <div className="space-y-4">
             <p className="text-sm text-slate-600">
               ตอบแล้ว <span className="font-bold text-emerald-700">{answeredCount}</span> ข้อ •
               ยังไม่ได้ตอบ <span className="font-bold text-amber-600">{unansweredCount}</span> ข้อ
@@ -404,7 +517,7 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
           size="sm"
           closeLabel="ปิดหน้าต่าง"
         >
-          <div className="p-6 space-y-4">
+          <div className="py-2 space-y-4">
             <div className="flex items-center gap-2 text-amber-600 font-bold">
               <AlertTriangle className="w-5 h-5 shrink-0" /> อยู่ระหว่างทำแบบทดสอบ
             </div>
@@ -445,6 +558,14 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
             <div>
               <h2 className="text-xl font-bold text-slate-900">{activeLesson.title}</h2>
               <p className="text-xs text-slate-500 mt-1">บันทึกคะแนนเข้าสู่ระบบเรียบร้อยแล้ว</p>
+              {(submittedAttempt.isLate || submittedAttempt.submittedReason === 'time_expired') && (
+                <div className="mt-2 flex flex-wrap justify-center gap-2">
+                  {submittedAttempt.isLate && <Badge variant="warning" size="sm">ส่งช้า</Badge>}
+                  {submittedAttempt.submittedReason === 'time_expired' && (
+                    <Badge variant="neutral" size="sm">ส่งอัตโนมัติเมื่อหมดเวลา</Badge>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -664,27 +785,46 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
             <AlertBanner variant="error" title={accessError} className="rounded-xl" />
           )}
 
-          {activeLesson.exercises.length > 0 && (
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  const res = await onStartOrResumeQuiz(student.id, activeLesson.id);
-                  if (!res.ok) setAccessError(res.error ?? 'ไม่สามารถเริ่มทำแบบทดสอบได้');
-                  else if (res.data?.status === 'submitted') setSubmittedAttempt(res.data);
-                } catch (error) { setAccessError(error instanceof Error ? error.message : 'เริ่มแบบทดสอบไม่สำเร็จ'); }
-              }}
-              className="w-full min-h-[52px] py-3.5 rounded-2xl bg-blue-700 hover:bg-blue-800 text-white font-semibold text-sm shadow-sm transition"
-            >
-              {activeLessonSubmitted && !activeLesson.allowRetake
-                ? `ดูผลคะแนนเดิม (${activeLessonSubmitted.score}/${activeLessonSubmitted.maxScore})`
-                : activeLessonSubmitted
-                  ? `ทำซ้ำอีกครั้ง (${activeLesson.exercises.length} ข้อ)`
-                  : activeLessonInProgress
-                  ? `ทำต่อแบบทดสอบ (${activeLesson.exercises.length} ข้อ)`
-                  : `เริ่มทำแบบทดสอบ (${activeLesson.exercises.length} ข้อ)`}
-            </button>
-          )}
+          {activeLesson.exercises.length > 0 && (() => {
+            const activeEval = evaluateLessonScheduleForStudent({
+              lesson: activeLesson,
+              attempts: db.quizAttempts,
+              studentId: student.id,
+              nowMs,
+            });
+            const canStart = (!activeEval.isNotOpenYet && !activeEval.isBlockedAfterDue) || activeLessonSubmitted;
+            return (
+              <div className="space-y-2.5">
+                <div className="flex justify-center">
+                  <ScheduleStatusPill lesson={activeLesson} evaluation={activeEval} />
+                </div>
+                <button
+                  type="button"
+                  disabled={!canStart}
+                  onClick={async () => {
+                    try {
+                      const res = await onStartOrResumeQuiz(student.id, activeLesson.id);
+                      if (!res.ok) setAccessError(res.error ?? 'ไม่สามารถเริ่มทำแบบทดสอบได้');
+                      else if (res.data?.status === 'submitted') setSubmittedAttempt(res.data);
+                    } catch (error) { setAccessError(error instanceof Error ? error.message : 'เริ่มแบบทดสอบไม่สำเร็จ'); }
+                  }}
+                  className="w-full min-h-[52px] py-3.5 rounded-2xl bg-blue-700 hover:bg-blue-800 disabled:bg-slate-300 disabled:text-slate-600 text-white font-semibold text-sm shadow-sm transition"
+                >
+                  {activeEval.isNotOpenYet
+                    ? 'ยังไม่ถึงเวลาเปิดให้ทำ'
+                    : activeEval.isBlockedAfterDue
+                      ? 'หมดเวลาส่งแล้ว (ปิดรับคำตอบ)'
+                      : activeLessonSubmitted && !activeLesson.allowRetake
+                        ? `ดูผลคะแนนเดิม (${activeLessonSubmitted.score}/${activeLessonSubmitted.maxScore})`
+                        : activeLessonSubmitted
+                          ? `ทำซ้ำอีกครั้ง (${activeLesson.exercises.length} ข้อ)`
+                          : activeLessonInProgress
+                            ? `ทำต่อแบบทดสอบ (${activeLesson.exercises.length} ข้อ)`
+                            : `เริ่มทำแบบทดสอบ (${activeLesson.exercises.length} ข้อ)`}
+                </button>
+              </div>
+            );
+          })()}
         </main>
       </div>
     );
@@ -714,38 +854,42 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
     >
       {activeTab === 'lessons' && (
         <div className="space-y-5">
-          <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-blue-700">
+          <div className="lumio-secondary-hero rounded-[28px] p-6 sm:p-7 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+            <div className="min-w-0 space-y-3 relative z-10">
+              <div className="inline-flex items-center gap-2 text-[11px] font-semibold bg-white/10 backdrop-blur-md border border-white/15 px-3 py-1 rounded-full text-sky-200">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
                 ห้องเรียน {classroom?.roomName} • ปีการศึกษา {academicYear?.yearLabel}
               </div>
-              <h1 className="text-xl font-bold text-slate-900 mt-0.5 truncate">
-                สวัสดี {student.nickname ?? student.firstName}
-              </h1>
-              <p className="text-xs text-slate-500 mt-0.5">
-                แสดงเฉพาะบทเรียนที่เปิดสอนสำหรับห้อง {classroom?.roomName} เท่านั้น
-              </p>
+              <div>
+                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight truncate">
+                  สวัสดี {student.nickname ?? student.firstName}
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-300 mt-1">
+                  แสดงเฉพาะบทเรียนที่เปิดสอนสำหรับห้อง {classroom?.roomName}
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-2.5 max-w-sm">
+                <div className="px-3 py-2.5 rounded-xl bg-white/10 backdrop-blur-md border border-white/15 text-center">
+                  <div className="text-[11px] text-slate-300">บทเรียน</div>
+                  <div className="text-lg font-extrabold text-white font-mono">
+                    {visibleLessons.length}
+                  </div>
+                </div>
+                <div className="px-3 py-2.5 rounded-xl bg-sky-500/20 backdrop-blur-md border border-sky-300/25 text-center">
+                  <div className="text-[11px] text-sky-200">สำเร็จแล้ว</div>
+                  <div className="text-lg font-extrabold text-white font-mono">
+                    {studentScores.length}
+                  </div>
+                </div>
+                <div className="px-3 py-2.5 rounded-xl bg-emerald-500/20 backdrop-blur-md border border-emerald-300/25 text-center">
+                  <div className="text-[11px] text-emerald-200">เฉลี่ย</div>
+                  <div className="text-lg font-extrabold text-white font-mono">
+                    {avgScorePct}%
+                  </div>
+                </div>
+              </div>
             </div>
-            <div className="grid grid-cols-3 gap-2.5 shrink-0">
-              <div className="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-center">
-                <div className="text-[11px] text-slate-500">บทเรียน</div>
-                <div className="text-base sm:text-lg font-bold text-slate-900 font-mono">
-                  {visibleLessons.length}
-                </div>
-              </div>
-              <div className="px-3 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-center">
-                <div className="text-[11px] text-blue-700">สำเร็จแล้ว</div>
-                <div className="text-base sm:text-lg font-bold text-blue-900 font-mono">
-                  {studentScores.length}
-                </div>
-              </div>
-              <div className="px-3 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
-                <div className="text-[11px] text-emerald-700">เฉลี่ย</div>
-                <div className="text-base sm:text-lg font-bold text-emerald-900 font-mono">
-                  {avgScorePct}%
-                </div>
-              </div>
-            </div>
+            <Secondary3DCube />
           </div>
 
           {subjects.length > 1 && (
@@ -778,99 +922,126 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
             </div>
           )}
 
-          {filteredLessons.length === 0 ? (
-            <EmptyState
-              icon={<BookOpen className="w-6 h-6 text-slate-400" />}
-              title="ยังไม่มีบทเรียนสำหรับห้องเรียนของคุณ"
-              description="เมื่อครูผู้สอนเผยแพร่บทเรียนให้ห้องเรียนของคุณ รายการบทเรียนจะปรากฏที่นี่"
-            />
-          ) : (
-            Object.entries(lessonsBySubject).map(([subject, subjectLessons]) => (
-              <div key={subject} className="space-y-3">
-                <h2 className="text-sm font-bold text-slate-700 uppercase tracking-wider px-1">
-                  วิชา{subject}
-                </h2>
-                <div className="grid gap-3.5 sm:grid-cols-2">
-                  {subjectLessons.map((lesson) => {
-                    const prog = studentScores.find((p) => p.lessonId === lesson.id);
-                    const inProg = db.quizAttempts.find(
-                      (a) => a.studentId === student.id && a.lessonId === lesson.id && a.status === 'in_progress'
-                    );
-                    const maxPts = lesson.exercises.reduce((s, e) => s + e.points, 0);
+          {(() => {
+            const evaluated = filteredLessons.map((lesson) => ({
+              lesson,
+              evaluation: evaluateLessonScheduleForStudent({
+                lesson,
+                attempts: db.quizAttempts,
+                studentId: student.id,
+                nowMs,
+              }),
+            }));
+            const counts: Record<StudentTaskBucket, number> = {
+              todo: evaluated.filter((item) => item.evaluation.bucket === 'todo').length,
+              done: evaluated.filter((item) => item.evaluation.bucket === 'done').length,
+              late: evaluated.filter((item) => item.evaluation.bucket === 'late').length,
+            };
+            const activeBucket: StudentTaskBucket = hasPickedBucket
+              ? taskBucket
+              : counts.todo > 0
+                ? 'todo'
+                : counts.late > 0
+                  ? 'late'
+                  : counts.done > 0
+                    ? 'done'
+                    : 'todo';
+            const bucketItems = evaluated.filter((item) => item.evaluation.bucket === activeBucket);
+            const bucketBySubject = bucketItems.reduce<Record<string, typeof bucketItems>>((acc, item) => {
+              if (!acc[item.lesson.subject]) acc[item.lesson.subject] = [];
+              acc[item.lesson.subject].push(item);
+              return acc;
+            }, {});
 
-                    return (
-                      <button
-                        key={lesson.id}
-                        type="button"
-                        onClick={() => setSelectedLessonId(lesson.id)}
-                        className="bg-white rounded-2xl p-5 border border-slate-200/90 hover:border-slate-900 shadow-xs text-left transition flex flex-col justify-between group"
-                      >
-                        <div className="w-full">
-                          <div className="flex items-center justify-between gap-2 mb-2.5">
-                            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700">
-                              บทที่ {lesson.chapterNumber} • {lesson.gradeLabel}
-                            </span>
-                            <span className="flex items-center gap-1 text-xs text-slate-500 shrink-0">
-                              <Clock className="w-3.5 h-3.5" /> {lesson.estimatedMinutes} นาที
-                            </span>
-                          </div>
-                          <h3 className="font-bold text-slate-900 text-base group-hover:text-blue-700 transition">
-                            {lesson.title}
-                          </h3>
-                          <p className="text-xs text-slate-600 mt-1.5 line-clamp-2 leading-relaxed">
-                            {lesson.description}
-                          </p>
-                        </div>
+            return (
+              <>
+                <StudentTaskBucketTabs
+                  variant="secondary"
+                  activeBucket={activeBucket}
+                  counts={counts}
+                  onChange={(b) => {
+                    setHasPickedBucket(true);
+                    setTaskBucket(b);
+                  }}
+                />
 
-                        <div className="w-full mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                          <span className="text-slate-500">
-                            {lesson.exercises.length} ข้อ • {maxPts} คะแนน
-                          </span>
-                          {prog ? (
-                            <Badge variant="success" size="sm">
-                              <span className="inline-flex items-center gap-1">
-                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                ทำเสร็จ • สูงสุด {prog.bestScore}/{prog.maxScore}
-                              </span>
-                            </Badge>
-                          ) : inProg ? (
-                            <span className="inline-flex items-center gap-1 font-semibold text-blue-700">
-                              <Play className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                              กำลังทำ • ทำต่อเลย
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 font-semibold text-blue-700">
-                              เริ่มเรียน
-                              <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            </span>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))
-          )}
+                {bucketItems.length === 0 ? (
+                  <EmptyState
+                    icon={<BookOpen className="w-6 h-6 text-slate-400" />}
+                    title={
+                      activeBucket === 'done'
+                        ? 'ยังไม่มีงานที่ทำเสร็จแล้ว'
+                        : activeBucket === 'late'
+                          ? 'เยี่ยมมาก ไม่มีงานเลยกำหนดส่ง'
+                          : 'ยังไม่มีบทเรียนหรือแบบทดสอบที่ต้องทำ'
+                    }
+                    description={
+                      visibleLessons.length === 0
+                        ? 'เมื่อครูผู้สอนเผยแพร่บทเรียนให้ห้องเรียนของคุณ รายการบทเรียนจะปรากฏที่นี่'
+                        : 'ลองสลับดูหมวดอื่นด้านบน'
+                    }
+                  />
+                ) : (
+                  Object.entries(bucketBySubject).map(([subject, items]) => (
+                    <div key={subject} className="space-y-3">
+                      <h2 className="text-sm font-bold text-slate-700 uppercase tracking-wider px-1">
+                        วิชา{subject}
+                      </h2>
+                      <div className="grid gap-3.5 sm:grid-cols-2">
+                        {items.map(({ lesson, evaluation }) => {
+                          const prog = studentScores.find((p) => p.lessonId === lesson.id);
+                          const maxPts = lesson.exercises.reduce((s, e) => s + e.points, 0);
+                          return (
+                            <SecondaryLessonCard
+                              key={lesson.id}
+                              lesson={lesson}
+                              bestScore={prog?.bestScore}
+                              maxScore={prog?.maxScore}
+                              totalPoints={maxPts}
+                              isInProgress={evaluation.isInProgress}
+                              evaluation={evaluation}
+                              onSelect={() => setSelectedLessonId(lesson.id)}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
 
       {activeTab === 'leaderboard' && (
-        <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-xs space-y-4">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              ตารางคะแนนห้อง {classroom?.roomName}
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              แสดงเฉพาะนักเรียนในห้องเดียวกัน • เฉลี่ยห้อง: {classAvg} คะแนน
-            </p>
+        <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/90 shadow-[0_8px_28px_rgba(15,23,42,0.06)] space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">
+                ตารางคะแนนห้อง {classroom?.roomName}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                แสดงเฉพาะนักเรียนในห้องเดียวกัน • เฉลี่ยห้อง: {classAvg} คะแนน
+              </p>
+            </div>
+            <Badge variant="primary" size="md" className="font-mono">
+              {classmates.length} คน
+            </Badge>
           </div>
 
-          <div className="p-4 rounded-2xl bg-slate-900 text-white flex items-center justify-between gap-2">
+          <StudentPodium3D
+            topThree={classmates.slice(0, 3)}
+            currentStudentId={student.id}
+            variant="secondary"
+            formatName={formatMaskedStudentName}
+          />
+
+          <div className="p-4 rounded-2xl bg-[linear-gradient(120deg,#0f172a,#1e3a8a)] text-white flex items-center justify-between gap-2 shadow-[0_10px_24px_rgba(15,23,42,0.18)]">
             <div className="text-sm font-medium">
-              อันดับของคุณในห้อง: <span className="text-lg font-bold font-mono">#{myRank || '-'}</span>
+              อันดับของคุณในห้อง: <span className="text-lg font-extrabold font-mono">#{myRank || '-'}</span>
             </div>
-            <div className="text-sm font-bold font-mono text-blue-300 shrink-0">
+            <div className="text-sm font-extrabold font-mono text-sky-300 shrink-0">
               {student.totalScore} คะแนน
             </div>
           </div>

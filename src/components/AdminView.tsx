@@ -1,5 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
+  generateStrongTemporaryPin,
+  getPinPolicyErrorMessage,
+  validateStrongPin,
+} from '../../supabase/functions/_shared/pinPolicy';
+import {
   AlertTriangle,
   ArrowRight,
   BarChart3,
@@ -49,10 +54,15 @@ import {
   GradeCategory,
   GradeLevel,
   LessonStatus,
+  PinResetRequestItem,
   StudentStatus,
   UserProfile,
 } from '../types';
 import { AppShell } from './AppShell';
+import { AdminCsvImportPanel } from './AdminCsvImportPanel';
+import { ReportsPanel } from './ReportsPanel';
+import { PinResetRequestsPanel } from './SecurityGates';
+import { getMissingStandardGrades } from '../services/csvImportService';
 import {
   AlertBanner,
   Badge,
@@ -70,6 +80,7 @@ interface AdminViewProps {
   db: AppDatabase;
   admin: UserProfile;
   modeLabel: string;
+  isSupabaseMode: boolean;
   selectedAcademicYearId: string;
   onSelectAcademicYear: (yearId: string) => void;
   onUpdateSchoolName: (name: string) => void;
@@ -119,7 +130,21 @@ interface AdminViewProps {
   onDeleteTeacher: (teacherId: string) => Promise<void>;
   onDeleteStudent: (studentId: string) => Promise<void>;
   onResetTeacherPassword: (teacherId: string, newPassword: string) => Promise<void>;
-  onResetStudentPin: (studentId: string, newPin: string) => Promise<void>;
+  onResetStudentPin: (studentId: string, newPin?: string) => Promise<{ temporaryPin?: string; expiresAt?: string }>;
+  onListPinResetRequests: () => Promise<PinResetRequestItem[]>;
+  onApprovePinResetRequest: (requestId: string) => Promise<{ temporaryPin: string; expiresAt: string; studentCode: string }>;
+  onRejectPinResetRequest: (requestId: string, note?: string) => Promise<void>;
+  onAddMissingStandardGrades: (academicYearId: string) => { added: number };
+  onImportStudentsBatchLocal: (
+    rows: Array<{
+      classroomId: string;
+      studentCode: string;
+      firstName: string;
+      lastName: string;
+      nickname?: string;
+      pin: string;
+    }>
+  ) => { imported: number; skipped: number };
   onUpdateLessonStatus: (lessonId: string, status: LessonStatus) => ActionResult;
   onUpdateLessonExplanationPolicy: (lessonId: string, policy: ExplanationPolicy) => void;
   onTransferOrUpdateStudent: (
@@ -229,6 +254,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   db,
   admin,
   modeLabel,
+  isSupabaseMode,
   selectedAcademicYearId,
   onSelectAcademicYear,
   onUpdateSchoolName,
@@ -248,6 +274,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onDeleteStudent,
   onResetTeacherPassword,
   onResetStudentPin,
+  onListPinResetRequests,
+  onApprovePinResetRequest,
+  onRejectPinResetRequest,
+  onAddMissingStandardGrades,
+  onImportStudentsBatchLocal,
   onUpdateLessonStatus,
   onUpdateLessonExplanationPolicy,
   onTransferOrUpdateStudent,
@@ -257,7 +288,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 }) => {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [structureSubTab, setStructureSubTab] = useState<StructureSubTab>('classrooms');
-  const [peopleSubTab, setPeopleSubTab] = useState<'students' | 'teachers'>('students');
+  const [peopleSubTab, setPeopleSubTab] = useState<'students' | 'teachers' | 'csv_import' | 'pin_requests'>('students');
   const [reportSubTab, setReportSubTab] = useState<'students' | 'classrooms' | 'quizzes'>('students');
   const [contextEduLevel, setContextEduLevel] = useState<'all' | GradeCategory>('all');
   const [assessmentClassroomId, setAssessmentClassroomId] = useState<string>('all');
@@ -1201,13 +1232,38 @@ export const AdminView: React.FC<AdminViewProps> = ({
           {structureSubTab === 'grades' && (
             <Card padding="md" className="space-y-4">
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Layers className="w-5 h-5 text-indigo-700" />
-                  ระดับชั้น (ปีการศึกษา {selectedYear?.yearLabel})
-                </CardTitle>
-                <CardDescription>
-                  คลิกที่ป้ายระดับชั้นเพื่อเปิด/ปิดการใช้งาน หรือเพิ่มระดับชั้นใหม่ในหมวดที่ต้องการ
-                </CardDescription>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <CardTitle className="flex items-center gap-2">
+                      <Layers className="w-5 h-5 text-indigo-700" />
+                      ระดับชั้น (ปีการศึกษา {selectedYear?.yearLabel})
+                    </CardTitle>
+                    <CardDescription>
+                      คลิกที่ป้ายระดับชั้นเพื่อเปิด/ปิดการใช้งาน หรือเพิ่มระดับชั้นใหม่ในหมวดที่ต้องการ
+                    </CardDescription>
+                  </div>
+                  {selectedYear && !isSelectedYearArchived && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      leftIcon={<Plus className="w-3.5 h-3.5" />}
+                      onClick={() => {
+                        const missing = getMissingStandardGrades(db.grades, selectedYear.id);
+                        if (missing.length === 0) {
+                          setGradeFeedback({ type: 'ok', text: 'มีระดับชั้นครบ อ.1–ม.6 แล้ว' });
+                          return;
+                        }
+                        const res = onAddMissingStandardGrades(selectedYear.id);
+                        setGradeFeedback({
+                          type: 'ok',
+                          text: `เพิ่มระดับชั้นมาตรฐานที่ยังขาดแล้ว ${res.added} ชั้น (อ.1–ม.6)`,
+                        });
+                      }}
+                    >
+                      เพิ่ม อ.1–ม.6 ที่ยังขาด
+                    </Button>
+                  )}
+                </div>
               </CardHeader>
 
               <div className="flex rounded-xl bg-slate-100 p-1 text-xs font-semibold max-w-md">
@@ -1483,7 +1539,49 @@ export const AdminView: React.FC<AdminViewProps> = ({
             >
               ครู & การมอบหมาย ({db.teachers.length})
             </button>
+            <button
+              type="button"
+              onClick={() => setPeopleSubTab('csv_import')}
+              className={`flex-1 sm:flex-none min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold transition ${
+                peopleSubTab === 'csv_import'
+                  ? 'bg-indigo-700 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              นำเข้า CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => setPeopleSubTab('pin_requests')}
+              className={`flex-1 sm:flex-none min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold transition ${
+                peopleSubTab === 'pin_requests'
+                  ? 'bg-indigo-700 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              คำขอรีเซ็ต PIN
+            </button>
           </div>
+
+          {peopleSubTab === 'csv_import' && selectedYear && (
+            <AdminCsvImportPanel
+              isSupabaseMode={isSupabaseMode}
+              academicYearId={selectedYear.id}
+              academicYearLabel={selectedYear.yearLabel}
+              classrooms={db.classrooms}
+              existingStudents={db.students}
+              onImportStudentsLocal={onImportStudentsBatchLocal}
+            />
+          )}
+
+          {peopleSubTab === 'pin_requests' && (
+            <PinResetRequestsPanel
+              isSupabaseMode={isSupabaseMode}
+              onListRequests={onListPinResetRequests}
+              onApprove={onApprovePinResetRequest}
+              onReject={onRejectPinResetRequest}
+            />
+          )}
 
           {peopleSubTab === 'teachers' && (
             <Card padding="md" className="space-y-5">
@@ -2406,6 +2504,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* 6. REPORTS TAB */}
       {tab === 'reports' && (
         <div className="space-y-4">
+          <ReportsPanel
+            db={db}
+            lessons={db.lessons.filter((l) => !selectedYear || l.academicYearId === selectedYear.id)}
+            students={filteredStudents.map((item) => item.student)}
+            scopeLabel={`โรงเรียน ${db.school.name} • ปี ${selectedYear?.yearLabel ?? '-'}`}
+          />
           <PageHeader
             title={`รายงานผลการเรียนและโครงสร้าง (ปีการศึกษา ${selectedYear?.yearLabel ?? '-'})`}
             description="ส่งออกเป็นไฟล์ Excel (.xlsx) ตามปีการศึกษาที่เลือกโดยไม่ปะปนข้ามปี"
@@ -3586,15 +3690,27 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </Button>
             <Button
               variant="primary"
-              disabled={isResettingCredential || !/^\d{4,6}$/.test(newStudentPin)}
+              disabled={isResettingCredential || (newStudentPin.length > 0 && validateStrongPin(newStudentPin) !== null)}
               onClick={async () => {
                 if (!resetStudentTarget) return;
+                if (newStudentPin.trim()) {
+                  const pinErr = validateStrongPin(newStudentPin);
+                  if (pinErr) {
+                    setStudentFeedback({ type: 'err', text: getPinPolicyErrorMessage(pinErr) });
+                    return;
+                  }
+                }
                 setIsResettingCredential(true);
                 try {
-                  await onResetStudentPin(resetStudentTarget.studentId, newStudentPin);
+                  const res = await onResetStudentPin(
+                    resetStudentTarget.studentId,
+                    newStudentPin.trim() || undefined
+                  );
                   setStudentFeedback({
                     type: 'ok',
-                    text: `ตั้ง PIN ใหม่ให้นักเรียน "${resetStudentTarget.name}" (${resetStudentTarget.code}) เรียบร้อยแล้ว แจ้ง PIN นี้ให้นักเรียนทราบ`,
+                    text: res.temporaryPin
+                      ? `ออก PIN ชั่วคราวให้นักเรียน "${resetStudentTarget.name}" (${resetStudentTarget.code}) เรียบร้อย: ${res.temporaryPin} (หมดอายุใน 24 ชม. และบังคับเปลี่ยนทันทีที่เข้าสู่ระบบ)`
+                      : `ตั้ง PIN ชั่วคราวให้นักเรียน "${resetStudentTarget.name}" เรียบร้อยแล้ว`,
                   });
                   setResetStudentTarget(null);
                   setNewStudentPin('');
@@ -3605,16 +3721,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 }
               }}
             >
-              {isResettingCredential ? 'กำลังตั้งค่า...' : 'ยืนยันตั้ง PIN'}
+              {isResettingCredential ? 'กำลังตั้งค่า...' : 'ยืนยันออก PIN ชั่วคราว'}
             </Button>
           </>
         }
       >
         <div className="space-y-3">
           <p className="text-sm text-slate-600">
-            ระบบเก็บ PIN แบบเข้ารหัส จึง**ไม่สามารถดู PIN เดิมของนักเรียนได้** — การตั้งค่าครั้งนี้จะแทนที่ PIN เดิมทันที
+            ระบบเก็บ PIN แบบเข้ารหัสจึงไม่สามารถดู PIN เดิมได้ การรีเซ็ตจะออก <b>PIN ชั่วคราว (หมดอายุ 24 ชม.)</b> ยกเลิกเซสชันเดิมทันที บังคับให้นักเรียนเปลี่ยน PIN เมื่อเข้าสู่ระบบ และบันทึกผู้ดำเนินการในประวัติระบบ
           </p>
-          <label className="block text-xs font-semibold text-slate-700" htmlFor="reset-student-pin">PIN ใหม่ (ตัวเลข 4–6 หลัก)</label>
+          <label className="block text-xs font-semibold text-slate-700" htmlFor="reset-student-pin">PIN ชั่วคราว (เว้นว่างให้ระบบสุ่ม 6 หลัก หรือกรอก 4–6 หลัก)</label>
           <div className="flex gap-2">
             <input
               id="reset-student-pin"
@@ -3624,13 +3740,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
               maxLength={6}
               value={newStudentPin}
               onChange={(e) => setNewStudentPin(e.target.value.replace(/\D/g, ''))}
-              placeholder="เช่น 1234"
+              placeholder="เว้นว่าง = สุ่มอัตโนมัติ"
               className="flex-1 min-w-0 px-3 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-sm font-mono"
             />
-            <Button variant="outline" onClick={() => setNewStudentPin('1234')}>
-              ใช้ 1234
+            <Button
+              variant="outline"
+              onClick={() => {
+                setNewStudentPin(generateStrongTemporaryPin());
+              }}
+            >
+              สุ่ม PIN 6 หลัก
             </Button>
           </div>
+          {newStudentPin.length > 0 && validateStrongPin(newStudentPin) !== null && (
+            <p className="text-xs font-semibold text-rose-600">
+              {getPinPolicyErrorMessage(validateStrongPin(newStudentPin)!)}
+            </p>
+          )}
         </div>
       </Modal>
 

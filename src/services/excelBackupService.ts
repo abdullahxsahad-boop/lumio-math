@@ -8,22 +8,25 @@ import {
   GradeCategory,
   GradeLevel,
   Lesson,
+  LessonKind,
   LessonScoreSummary,
   LessonStatus,
+  LatePolicy,
   QuestionType,
   QuizAttempt,
   StudentRecord,
   StudentStatus,
+  SubmittedReason,
   TeacherRecord,
 } from '../types';
 
-export type BackupType = 'full' | 'academic_year' | 'safety';
+type BackupType = 'full' | 'academic_year' | 'safety';
 
-export const BACKUP_FORMAT_VERSION = '1.0';
-export const BACKUP_SYSTEM_NAME = 'LUMIO_EXCEL_BACKUP';
-export const MAX_RESTORE_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
+const BACKUP_FORMAT_VERSION = '1.0';
+const BACKUP_SYSTEM_NAME = 'LUMIO_EXCEL_BACKUP';
+const MAX_RESTORE_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
 
-export const FORBIDDEN_CREDENTIAL_COLUMNS = new Set([
+const FORBIDDEN_CREDENTIAL_COLUMNS = new Set([
   'pin',
   'pin_hash',
   'pinhash',
@@ -37,7 +40,7 @@ export const FORBIDDEN_CREDENTIAL_COLUMNS = new Set([
   'auth_user_id',
 ]);
 
-export const REQUIRED_WORKSHEETS = [
+const REQUIRED_WORKSHEETS = [
   'Backup_Metadata',
   'Schools',
   'Academic_Years',
@@ -54,7 +57,7 @@ export const REQUIRED_WORKSHEETS = [
   'Scores',
 ] as const;
 
-export interface BackupMetadata {
+interface BackupMetadata {
   system: string;
   format_version: string;
   backup_id: string;
@@ -80,7 +83,7 @@ export interface BackupArtifact {
   buffer: Uint8Array;
 }
 
-export interface RestoreConflictItem {
+interface RestoreConflictItem {
   table: string;
   recordId: string;
   reason: string;
@@ -114,20 +117,9 @@ interface ParsedWorkbookData {
   scores: LessonScoreSummary[];
 }
 
-declare const require: ((id: string) => { default?: typeof ExcelJS }) | undefined;
-
 async function loadExcelJS(): Promise<typeof ExcelJS> {
-  try {
-    const mod = await import('exceljs');
-    return (mod.default ?? mod) as typeof ExcelJS;
-  } catch (err) {
-    if (typeof require === 'function') {
-      const pkg = 'exceljs';
-      const mod = require(pkg);
-      return (mod?.default ?? mod) as typeof ExcelJS;
-    }
-    throw err;
-  }
+  const mod = await import('exceljs');
+  return (mod.default ?? mod) as typeof ExcelJS;
 }
 
 /**
@@ -143,7 +135,7 @@ export function sanitizeExcelCell(value: unknown): string | number | boolean {
   return str;
 }
 
-export function unsanitizeExcelCell(value: unknown): string {
+function unsanitizeExcelCell(value: unknown): string {
   if (value === null || value === undefined) return '';
   const str = String(value);
   if (str.startsWith("'") && /^'[=+\-@\t\r]/.test(str)) {
@@ -416,7 +408,17 @@ export async function createExcelBackupBuffer(params: {
       'publish_all_in_grade',
       'created_by_profile_id',
       'status',
+      'explanation_policy',
+      'allow_retake',
       'show_explanations',
+      'kind',
+      'opens_at',
+      'duration_days',
+      'duration_hours',
+      'duration_minutes',
+      'due_at',
+      'late_policy',
+      'time_limit_minutes',
       'created_at',
       'updated_at',
     ],
@@ -435,7 +437,17 @@ export async function createExcelBackupBuffer(params: {
       publish_all_in_grade: l.publishToAllClassroomsInGrade,
       created_by_profile_id: l.createdByProfileId,
       status: l.status,
+      explanation_policy: l.explanationPolicy,
+      allow_retake: l.allowRetake ?? false,
       show_explanations: l.showExplanations,
+      kind: l.kind ?? 'lesson',
+      opens_at: l.opensAt ?? '',
+      duration_days: l.durationDays ?? '',
+      duration_hours: l.durationHours ?? '',
+      duration_minutes: l.durationMinutes ?? '',
+      due_at: l.dueAt ?? '',
+      late_policy: l.latePolicy ?? 'allow_late',
+      time_limit_minutes: l.timeLimitMinutes ?? '',
       created_at: l.createdAt,
       updated_at: l.updatedAt,
     }))
@@ -497,6 +509,10 @@ export async function createExcelBackupBuffer(params: {
       'status',
       'started_at',
       'submitted_at',
+      'expires_at',
+      'is_late',
+      'late_by_seconds',
+      'submitted_reason',
       'score',
       'max_score',
       'percentage',
@@ -512,6 +528,10 @@ export async function createExcelBackupBuffer(params: {
       status: a.status,
       started_at: a.startedAt,
       submitted_at: a.submittedAt ?? '',
+      expires_at: a.expiresAt ?? '',
+      is_late: a.isLate ?? false,
+      late_by_seconds: a.lateBySeconds ?? 0,
+      submitted_reason: a.submittedReason ?? 'manual',
       score: a.score,
       max_score: a.maxScore,
       percentage: a.percentage,
@@ -763,7 +783,16 @@ export async function previewExcelRestore(params: {
       createdByProfileId: r.created_by_profile_id,
       status: (r.status as LessonStatus) || 'published',
       explanationPolicy: (r.explanation_policy as ExplanationPolicy) || (r.show_explanations === 'true' ? 'answer_and_explanation' : 'hidden'),
+      allowRetake: r.allow_retake === 'true',
       showExplanations: r.show_explanations === 'true',
+      kind: (r.kind === 'quiz' ? 'quiz' : 'lesson') as LessonKind,
+      opensAt: r.opens_at || undefined,
+      durationDays: r.duration_days !== undefined && r.duration_days !== '' ? Number(r.duration_days) : undefined,
+      durationHours: r.duration_hours !== undefined && r.duration_hours !== '' ? Number(r.duration_hours) : undefined,
+      durationMinutes: r.duration_minutes !== undefined && r.duration_minutes !== '' ? Number(r.duration_minutes) : undefined,
+      dueAt: r.due_at || undefined,
+      latePolicy: (r.late_policy === 'block_after_due' ? 'block_after_due' : 'allow_late') as LatePolicy,
+      timeLimitMinutes: r.time_limit_minutes !== undefined && r.time_limit_minutes !== '' ? Number(r.time_limit_minutes) : undefined,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     };
@@ -777,6 +806,10 @@ export async function previewExcelRestore(params: {
     status: r.status === 'submitted' ? 'submitted' : 'in_progress',
     startedAt: r.started_at,
     submittedAt: r.submitted_at || undefined,
+    expiresAt: r.expires_at || undefined,
+    isLate: r.is_late === 'true',
+    lateBySeconds: r.late_by_seconds !== undefined && r.late_by_seconds !== '' ? Number(r.late_by_seconds) : 0,
+    submittedReason: (r.submitted_reason === 'time_expired' ? 'time_expired' : 'manual') as SubmittedReason,
     currentQuestionIndex: 0,
     draftAnswers: {},
     score: Number(r.score) || 0,

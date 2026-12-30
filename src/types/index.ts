@@ -1,10 +1,23 @@
 export type UserRole = 'student' | 'teacher' | 'admin';
 
-export type QuestionType = 'multiple_choice' | 'numeric';
+export type QuestionType = 'multiple_choice' | 'numeric' | 'matching' | 'written';
+
+export interface MatchingPair {
+  left: string;
+  right: string;
+}
+
+export type AnswerGradingStatus = 'auto_graded' | 'pending_review' | 'teacher_graded';
 
 export type StudentStatus = 'active' | 'suspended' | 'transferred';
 
 export type LessonStatus = 'draft' | 'published' | 'archived';
+
+export type LessonKind = 'lesson' | 'quiz';
+
+export type LatePolicy = 'allow_late' | 'block_after_due';
+
+export type SubmittedReason = 'manual' | 'time_expired';
 
 export type ExplanationPolicy = 'answer_and_explanation' | 'answer_only' | 'hidden';
 
@@ -56,6 +69,8 @@ export interface UserProfile {
   schoolId: string;
   role: UserRole;
   fullName: string;
+  pdpaConsentedAt?: string;
+  pdpaPolicyVersion?: string;
 }
 
 export interface StudentRecord {
@@ -72,6 +87,25 @@ export interface StudentRecord {
   status: StudentStatus;
   pinHash: string;
   totalScore: number;
+  mustChangePin?: boolean;
+  tempPinExpiresAt?: string;
+  pinChangedAt?: string;
+}
+
+export interface PinResetRequestItem {
+  id: string;
+  schoolId: string;
+  academicYearId: string;
+  classroomId: string;
+  studentId: string;
+  status: 'pending' | 'approved' | 'rejected' | 'expired';
+  requestedAt: string;
+  resolvedAt?: string;
+  resolvedByProfileId?: string;
+  resolutionNote?: string;
+  studentCode?: string;
+  studentName?: string;
+  roomName?: string;
 }
 
 export interface StudentEnrollment {
@@ -117,6 +151,10 @@ export interface Exercise {
   tolerance?: number;
   points: number;
   explanation: string;
+  imagePath?: string;
+  imageUrl?: string;
+  matchingPairs?: MatchingPair[];
+  rubricHint?: string;
 }
 
 export interface Lesson {
@@ -138,7 +176,16 @@ export interface Lesson {
   status: LessonStatus;
   explanationPolicy: ExplanationPolicy;
   allowRetake?: boolean;
+  maxAttempts?: number;
   showExplanations: boolean; // derived compatibility flag
+  kind?: LessonKind;
+  opensAt?: string;
+  durationDays?: number;
+  durationHours?: number;
+  durationMinutes?: number;
+  dueAt?: string;
+  latePolicy?: LatePolicy;
+  timeLimitMinutes?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -151,6 +198,10 @@ export interface StudentAnswerRecord {
   earnedPoints: number;
   correctAnswer?: string | null;
   explanation?: string | null;
+  gradingStatus?: AnswerGradingStatus;
+  teacherFeedback?: string | null;
+  gradedAt?: string | null;
+  gradedByProfileId?: string | null;
 }
 
 export interface QuizAttempt {
@@ -161,6 +212,10 @@ export interface QuizAttempt {
   status: 'in_progress' | 'submitted';
   startedAt: string;
   submittedAt?: string;
+  expiresAt?: string;
+  isLate?: boolean;
+  lateBySeconds?: number;
+  submittedReason?: SubmittedReason;
   currentQuestionIndex: number;
   draftAnswers: Record<string, string>;
   gradedAnswers?: StudentAnswerRecord[];
@@ -170,6 +225,7 @@ export interface QuizAttempt {
   correctCount: number;
   wrongCount: number;
   unansweredCount: number;
+  pendingReviewCount?: number;
 }
 
 export interface LessonScoreSummary {
