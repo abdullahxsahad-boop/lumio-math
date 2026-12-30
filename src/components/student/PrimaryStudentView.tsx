@@ -38,6 +38,13 @@ import {
   StudentTaskBucketTabs,
   useSyncedNow,
 } from './QuizScheduleUI';
+import { PrimaryAdventureHero, PrimaryFlyInOverlay } from '../universe/PrimaryAdventureEntry';
+import { usePrefersReducedMotion } from '../universe/useMotionAndWebGL';
+import {
+  hasSeenWorldEntryToday,
+  isLowPowerDevice,
+  markWorldEntrySeenToday,
+} from '../universe/worldEntryHelpers';
 
 interface PrimaryTiltCardProps {
   lesson: Lesson;
@@ -120,6 +127,13 @@ export const PrimaryStudentView: React.FC<StudentExperienceProps> = ({
   onLogout,
 }) => {
   const nowMs = useSyncedNow(serverClockOffsetMs);
+  const reducedMotion = usePrefersReducedMotion();
+  const [seenToday] = useState<boolean>(() => hasSeenWorldEntryToday('primary', student.id));
+  const flyInFullMode = !reducedMotion && !isLowPowerDevice() && !seenToday;
+  const [showFlyIn, setShowFlyIn] = useState<boolean>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return !params.get('lesson') && !inProgressAttempt;
+  });
   const [activeTab, setActiveTab] = useState<PrimaryTab>('lessons');
   const [taskBucket, setTaskBucket] = useState<StudentTaskBucket>('todo');
   const [hasPickedBucket, setHasPickedBucket] = useState(false);
@@ -684,6 +698,15 @@ export const PrimaryStudentView: React.FC<StudentExperienceProps> = ({
 
   return (
     <div className="lumio-student-home min-h-screen bg-sky-50/60 pb-12 overflow-x-hidden">
+      <PrimaryFlyInOverlay
+        visible={showFlyIn}
+        fullMode={flyInFullMode}
+        studentName={student.nickname ?? student.firstName}
+        onFinish={() => {
+          setShowFlyIn(false);
+          if (flyInFullMode) markWorldEntrySeenToday('primary', student.id);
+        }}
+      />
       <header className="lumio-student-hero bg-sky-600 text-white px-4 py-5 sm:py-7">
         <div className="max-w-4xl mx-auto flex items-center justify-between gap-4">
           <div className="min-w-0 space-y-1.5">
@@ -745,6 +768,21 @@ export const PrimaryStudentView: React.FC<StudentExperienceProps> = ({
 
         {activeTab === 'lessons' && (
           <div className="space-y-4">
+            <PrimaryAdventureHero
+              studentName={student.nickname ?? student.firstName}
+              completedCount={studentScores.length}
+              lessonCount={visibleLessons.length}
+              currentIndex={(() => {
+                const idx = visibleLessons.findIndex((l) => !studentScores.some((s) => s.lessonId === l.id));
+                return idx === -1 ? null : idx;
+              })()}
+              onContinue={() => {
+                const next = visibleLessons.find((l) => !studentScores.some((s) => s.lessonId === l.id));
+                if (next) setSelectedLessonId(next.id);
+                else document.getElementById('primary-lessons-anchor')?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth' });
+              }}
+            />
+            <div id="primary-lessons-anchor" aria-hidden="true" />
             <div className="lumio-progress-card bg-white rounded-3xl p-5 border-2 border-sky-200/90 shadow-[0_6px_0_rgba(14,165,233,0.14),0_14px_26px_rgba(14,116,180,0.07)] space-y-2.5">
               <div className="flex justify-between text-xs font-bold text-sky-900">
                 <span>ความก้าวหน้าการเรียนของหนู</span>

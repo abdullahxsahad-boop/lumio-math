@@ -135,16 +135,19 @@ export class SupabaseDataRepository {
     let studentTempPinExpiresAt: string | undefined;
     if (activeProfile?.role === 'student') {
       const secStatus = await (this.client as any).rpc('get_my_student_security_status');
-      if (!secStatus.error && secStatus.data) {
-        this.hasPhase1SecurityColumns = true;
-        this.captureServerNow(secStatus.data.server_now);
-        if (secStatus.data.session_valid === false) {
-          await this.client.auth.signOut();
-          throw new Error('เซสชันนี้ถูกยกเลิกแล้วเนื่องจากมีการรีเซ็ต PIN กรุณาเข้าสู่ระบบใหม่');
-        }
-        studentSecurityMustChangePin = Boolean(secStatus.data.must_change_pin);
-        studentTempPinExpiresAt = secStatus.data.temp_pin_expires_at ?? undefined;
+      // Fail closed: without a successful security-status check the student must NOT
+      // load lessons/questions. The caller surfaces this as a blocking error with retry.
+      if (secStatus.error || !secStatus.data) {
+        throw new Error('ไม่สามารถตรวจสอบสถานะความปลอดภัยของบัญชีได้ กรุณากดปุ่มลองใหม่อีกครั้ง หากยังไม่ได้ให้ติดต่อผู้ดูแลระบบ');
       }
+      this.hasPhase1SecurityColumns = true;
+      this.captureServerNow(secStatus.data.server_now);
+      if (secStatus.data.session_valid === false) {
+        await this.client.auth.signOut();
+        throw new Error('เซสชันนี้ถูกยกเลิกแล้วเนื่องจากมีการรีเซ็ต PIN กรุณาเข้าสู่ระบบใหม่');
+      }
+      studentSecurityMustChangePin = Boolean(secStatus.data.must_change_pin);
+      studentTempPinExpiresAt = secStatus.data.temp_pin_expires_at ?? undefined;
 
       if (studentSecurityMustChangePin) {
         // Server enforces MUST_CHANGE_PIN inside RPCs/RLS — return empty learning payload

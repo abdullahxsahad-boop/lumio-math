@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { MotionConfig } from 'motion/react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -25,6 +26,18 @@ import { ActionResult } from '../../store/useAppStore';
 import { AppDatabase, Lesson, QuizAttempt, StudentRecord, UserProfile } from '../../types';
 import { AlertBanner, Badge, Button, Card, EmptyState, Modal } from '../ui';
 import { MathText } from '../MathText';
+import {
+  KindergartenFlyInOverlay,
+  KindergartenMascotHero,
+} from '../universe/KindergartenSkyGarden';
+import { usePrefersReducedMotion } from '../universe/useMotionAndWebGL';
+import {
+  hasSeenWorldEntryToday,
+  isLowPowerDevice,
+  loadSoundPreference,
+  markWorldEntrySeenToday,
+  saveSoundPreference,
+} from '../universe/worldEntryHelpers';
 import { Kindergarten3DOrnaments, useCard3DTilt } from './Math3DVisuals';
 import { ExerciseImageBlock, ExtraQuestionInput } from './QuestionInput';
 import {
@@ -159,6 +172,14 @@ export const KindergartenStudentView: React.FC<StudentExperienceProps> = ({
   onLogout,
 }) => {
   const nowMs = useSyncedNow(serverClockOffsetMs);
+  const reducedMotion = usePrefersReducedMotion();
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadSoundPreference());
+  const [seenToday] = useState<boolean>(() => hasSeenWorldEntryToday('kindergarten', student.id));
+  const flyInFullMode = !reducedMotion && !isLowPowerDevice() && !seenToday;
+  const [showFlyIn, setShowFlyIn] = useState<boolean>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return !params.get('lesson');
+  });
   const [taskBucket, setTaskBucket] = useState<StudentTaskBucket>('todo');
   const [hasPickedBucket, setHasPickedBucket] = useState(false);
   const [selectedLessonId, setSelectedLessonId] = useState<string | null>(() => {
@@ -716,7 +737,17 @@ export const KindergartenStudentView: React.FC<StudentExperienceProps> = ({
   const bucketItems = evaluatedLessons.filter((item) => item.evaluation.bucket === activeBucket);
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="min-h-screen lumio-kindergarten-bg pb-14 overflow-x-hidden">
+      <KindergartenFlyInOverlay
+        visible={showFlyIn}
+        fullMode={flyInFullMode}
+        studentName={student.nickname ?? student.firstName}
+        onFinish={() => {
+          setShowFlyIn(false);
+          if (flyInFullMode) markWorldEntrySeenToday('kindergarten', student.id);
+        }}
+      />
       <header className="bg-[linear-gradient(110deg,#fbbf24_0%,#f59e0b_60%,#fb923c_100%)] text-amber-950 px-4 sm:px-5 pt-5 pb-6 shadow-[0_6px_0_rgba(180,83,9,0.2),0_14px_28px_rgba(245,158,11,0.18)]">
         <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
           <div className="min-w-0 space-y-1">
@@ -753,7 +784,28 @@ export const KindergartenStudentView: React.FC<StudentExperienceProps> = ({
       </header>
 
       <main className="max-w-3xl mx-auto p-4 sm:p-6 space-y-5 lumio-enter">
-        <div className="flex items-center justify-between gap-2">
+        <KindergartenMascotHero
+          studentName={student.nickname ?? student.firstName}
+          soundEnabled={soundEnabled}
+          reducedMotion={reducedMotion}
+          onToggleSound={() => {
+            setSoundEnabled((prev) => {
+              const next = !prev;
+              saveSoundPreference(next);
+              return next;
+            });
+          }}
+          onStartPlay={() => {
+            const firstTodo = evaluatedLessons.find((item) => item.evaluation.bucket === 'todo' && !item.evaluation.isNotOpenYet && !item.evaluation.isBlockedAfterDue);
+            if (firstTodo) {
+              setSelectedLessonId(firstTodo.lesson.id);
+            } else {
+              document.getElementById('kindergarten-lessons-anchor')?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth' });
+            }
+          }}
+        />
+
+        <div id="kindergarten-lessons-anchor" className="flex items-center justify-between gap-2">
           <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
             เลือกบทเรียนสนุก ๆ ของหนู
           </h2>
@@ -811,5 +863,6 @@ export const KindergartenStudentView: React.FC<StudentExperienceProps> = ({
         )}
       </main>
     </div>
+    </MotionConfig>
   );
 };

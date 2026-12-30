@@ -38,6 +38,13 @@ import {
   StudentTaskBucketTabs,
   useSyncedNow,
 } from './QuizScheduleUI';
+import { SecondaryFlyInOverlay, SecondaryStationHero } from '../universe/SecondaryStationEntry';
+import { usePrefersReducedMotion } from '../universe/useMotionAndWebGL';
+import {
+  hasSeenWorldEntryToday,
+  isLowPowerDevice,
+  markWorldEntrySeenToday,
+} from '../universe/worldEntryHelpers';
 
 interface SecondaryTiltCardProps {
   lesson: Lesson;
@@ -137,6 +144,13 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
   onLogout,
 }) => {
   const nowMs = useSyncedNow(serverClockOffsetMs);
+  const reducedMotion = usePrefersReducedMotion();
+  const [seenToday] = useState<boolean>(() => hasSeenWorldEntryToday('secondary', student.id));
+  const flyInFullMode = !reducedMotion && !isLowPowerDevice() && !seenToday;
+  const [showFlyIn, setShowFlyIn] = useState<boolean>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return !params.get('lesson') && !inProgressAttempt;
+  });
   const [activeTab, setActiveTab] = useState<StudentTab>('lessons');
   const [taskBucket, setTaskBucket] = useState<StudentTaskBucket>('todo');
   const [hasPickedBucket, setHasPickedBucket] = useState(false);
@@ -852,8 +866,29 @@ export const SecondaryStudentView: React.FC<StudentExperienceProps> = ({
         </div>
       }
     >
+      <SecondaryFlyInOverlay
+        visible={showFlyIn}
+        fullMode={flyInFullMode}
+        studentName={student.nickname ?? student.firstName}
+        onFinish={() => {
+          setShowFlyIn(false);
+          if (flyInFullMode) markWorldEntrySeenToday('secondary', student.id);
+        }}
+      />
       {activeTab === 'lessons' && (
         <div className="space-y-5">
+          <SecondaryStationHero
+            studentName={student.nickname ?? student.firstName}
+            completedCount={studentScores.length}
+            lessonCount={visibleLessons.length}
+            avgScorePct={avgScorePct}
+            totalScore={student.totalScore}
+            onContinue={() => {
+              const next = visibleLessons.find((l) => !studentScores.some((s) => s.lessonId === l.id));
+              if (next) setSelectedLessonId(next.id);
+              else window.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
+            }}
+          />
           <div className="lumio-secondary-hero rounded-[28px] p-6 sm:p-7 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-5">
             <div className="min-w-0 space-y-3 relative z-10">
               <div className="inline-flex items-center gap-2 text-[11px] font-semibold bg-white/10 backdrop-blur-md border border-white/15 px-3 py-1 rounded-full text-sky-200">
